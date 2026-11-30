@@ -392,10 +392,16 @@ def init() -> None:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
 
-    values["experiment_root"] = typer.prompt(
-        "Experiment repo root (campaigns may only use repos under it)",
-        default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
-    )
+    while True:
+        root_input = typer.prompt(
+            "Experiment repo root (campaigns may only use repos under it)",
+            default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
+        )
+        root = Path(root_input).expanduser().resolve()
+        if root.is_dir():
+            break
+        echo(f"{root} does not exist; enter an existing directory")
+    values["experiment_root"] = str(root)
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")

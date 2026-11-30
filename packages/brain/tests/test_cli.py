@@ -410,11 +410,37 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The experiment root prompt takes a custom path, for repos outside home."""
     config_file = _init_env(tmp_path, monkeypatch)
+    repos = tmp_path / "repos"
+    repos.mkdir()
     # Postgres URL (default), model, executor, experiment root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n/srv/repos\n")
+    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
-    assert data["experiment_root"] == "/srv/repos"
+    assert data["experiment_root"] == str(repos.resolve())
+
+
+def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A missing directory is rejected and the prompt retries."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    # Postgres URL (default), model, executor, experiment root (typo, then fix).
+    result = runner.invoke(
+        cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
+    )
+    assert result.exit_code == 0
+    assert "does not exist" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == str(tmp_path.resolve())
+
+
+def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The prompt accepts ~ and stores the resolved absolute path."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    # Postgres URL (default), model, executor, experiment root.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == str(tmp_path.resolve())
 
 
 def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
