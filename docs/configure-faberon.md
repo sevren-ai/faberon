@@ -2,8 +2,6 @@
 
 Faberon keeps its settings in one config file, written by the setup wizard.
 
-
-
 ```bash
 faberon init
 ```
@@ -13,8 +11,6 @@ The wizard generates the API token, asks for the LLM model and, on a Slurm clust
 Re-run `faberon init` after every upgrade to keep the configuration up-to-date.
 
 Note that the wizard does not prompt for every single setting, and sometimes records defaults. Edit the config file directly to change any value.
-
-
 
 ### Settings
 
@@ -29,7 +25,7 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 | `api_url` | Where clients reach the server. Default: derived from `host` and `port`, so it cannot drift from them. Only set it for remote access. |
 | `api_token` | Bearer token guarding the API. |
 | `database_url` | Postgres connection URL. |
-| `allowed_programs` | Programs a plan's `command` may invoke. Edit the list to allow more. 
+| `allowed_programs` | Programs a plan's `command` may invoke. Edit the list to allow more.  |
 
 
 ### Provider keys
