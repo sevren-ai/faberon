@@ -554,9 +554,7 @@ def test_serve_fails_on_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatc
     assert "faberon init" in result.output
 
 
-def test_serve_schema_operational_error(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_serve_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """serve reports a database error as such, not as a schema mismatch."""
     _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
     monkeypatch.setattr(
