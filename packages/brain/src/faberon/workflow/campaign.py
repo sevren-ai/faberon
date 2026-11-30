@@ -13,7 +13,7 @@ from pydantic_ai.exceptions import AgentRunError
 
 from ..executor import JobInfo
 from ..schema.events import Actor, Event, EventType, StopReason
-from ..schema.plan import resolve_target_in_repo
+from ..schema.plan import read_target_text, resolve_target_in_repo
 from .models import CampaignSetup, ExperimentSetup, Proposal
 from .proposer import ExperimentProposer
 from .runtime import Runtime
@@ -84,7 +84,7 @@ class CampaignRunner:
     @DBOS.step()
     def read_target_step(self, repo: Path, target_file: str) -> str:
         """Read the current target file content."""
-        return (repo / target_file).read_text()
+        return read_target_text(str(repo), target_file)
 
     @DBOS.step()
     def write_target_step(self, repo: Path, target_file: str, content: str) -> None:
