@@ -1,6 +1,7 @@
 """Research plan: the typed rulebook a campaign is governed by (external model)"""
 
 import re
+import shlex
 from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator
@@ -11,11 +12,31 @@ from .constants import MIN_PROSE_LENGTH
 _METRIC_NAME_RE = re.compile(r"[A-Za-z0-9_.:/-]+")
 
 
+class Command(BaseModel):
+    """What one experiment job runs: a program and its arguments."""
+
+    program: str = Field(min_length=1)
+    args: list[str] = Field(default_factory=list)
+
+    @field_validator("program")
+    @classmethod
+    def _program_is_a_bare_name(cls, value: str) -> str:
+        """A path would name an executable directly, bypassing the allowlist."""
+        if "/" in value:
+            raise ValueError("program must be a bare name, not a path")
+        return value
+
+    @property
+    def argv(self) -> list[str]:
+        """The command as an argument vector."""
+        return [self.program, *self.args]
+
+
 class ResearchPlan(BaseModel):
     """Typed research plan accepted by the Faberon brain."""
 
     goal: str = Field(min_length=MIN_PROSE_LENGTH)
-    command: str = Field(min_length=1)
+    command: Command
     target_file: str = Field(min_length=1)
     metric: str = Field(min_length=1)
     baseline: float
@@ -24,6 +45,20 @@ class ResearchPlan(BaseModel):
     max_concurrency: int = Field(default=1, ge=1)
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
+
+    @field_validator("command", mode="before")
+    @classmethod
+    def _command_from_string(cls, value: object) -> object:
+        """A bare string is split shell-style into program and args."""
+        if isinstance(value, str):
+            try:
+                parts = shlex.split(value)
+            except ValueError as e:
+                raise ValueError(f"command is not splittable: {e}") from e
+            if not parts:
+                raise ValueError("command must not be empty")
+            return {"program": parts[0], "args": parts[1:]}
+        return value
 
     @field_validator("metric")
     @classmethod
