@@ -407,6 +407,16 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "slurm_account" not in data
 
 
+def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The experiment root prompt takes a custom path, for repos outside home."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    # Postgres URL (default), model, executor, experiment root.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n/srv/repos\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == "/srv/repos"
+
+
 def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Re-running init keeps the token and offers current values as defaults."""
     config_file = _init_env(tmp_path, monkeypatch)
