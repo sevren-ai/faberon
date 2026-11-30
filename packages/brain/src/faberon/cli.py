@@ -392,6 +392,11 @@ def init() -> None:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
 
+    values["experiment_root"] = typer.prompt(
+        "Experiment repo root (campaigns may only use repos under it)",
+        default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
+    )
+
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
     echo("start the server with: faberon serve")

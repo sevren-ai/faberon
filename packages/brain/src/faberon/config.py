@@ -22,6 +22,7 @@ DEFAULT_PORT = 8000
 DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
+DEFAULT_EXP_ROOT = os.path.expanduser("~")
 
 
 class ConfigError(RuntimeError):
@@ -83,6 +84,11 @@ def proposer_timeout() -> float:
 def state_dir() -> str:
     """The local executor's private state directory."""
     return _get("state_dir", raise_on_none=True)
+
+
+def exp_root() -> str:
+    """The directory campaign repos must live under."""
+    return _get("experiment_root", raise_on_none=True)
 
 
 @overload
