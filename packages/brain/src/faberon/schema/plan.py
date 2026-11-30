@@ -51,3 +51,18 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     if not resolved.is_relative_to(repo):
         raise ValueError("target_file must stay inside the repo")
     return resolved
+
+
+def read_target_text(repo_path: str, target_file: str) -> str:
+    """Resolve the target inside the repo and read it as UTF-8 text.
+
+    Raises ValueError naming the target
+    when it is missing, unreadable, or not UTF-8 text.
+    """
+    resolved = resolve_target_in_repo(repo_path, target_file)
+    try:
+        return resolved.read_text()
+    except UnicodeDecodeError as e:
+        raise ValueError(f"target_file {target_file!r} is not a UTF-8 text file") from e
+    except OSError as e:
+        raise ValueError(f"target_file {target_file!r} is not readable: {e}") from e
