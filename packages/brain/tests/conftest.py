@@ -87,6 +87,7 @@ def pytest_configure() -> None:
         "port": config.DEFAULT_PORT,
         "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
         "state_dir": config.DEFAULT_STATE_DIR,
+        "allowed_programs": list(config.DEFAULT_ALLOWED_PROGRAMS),
     }
     for key, default in completing.items():
         values[key] = real.get(key) or default
@@ -178,7 +179,7 @@ def make_plan(**overrides) -> ResearchPlan:
     """A valid research plan; tests override the fields they care about."""
     data = {
         "goal": "Beat val_bpb baseline.",
-        "command": "echo hello",
+        "command": {"program": "python", "args": ["train.py"]},
         "target_file": "train.py",
         "metric": "val_bpb",
         "baseline": 1.23,

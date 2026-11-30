@@ -3,13 +3,19 @@
 import pytest
 from pydantic import ValidationError
 
-from faberon.schema import MIN_PROSE_LENGTH, ResearchPlan, resolve_target_in_repo
+from faberon.schema import (
+    MIN_PROSE_LENGTH,
+    Command,
+    ResearchPlan,
+    resolve_target_in_repo,
+)
+from faberon.schema.plan import check_command_script
 
 
 def _minimal_plan(**overrides) -> ResearchPlan:
     data = {
         "goal": "Beat the measured val_bpb baseline on autoresearch.",
-        "command": "uv run train.py",
+        "command": {"program": "uv", "args": ["run", "train.py"]},
         "target_file": "train.py",
         "metric": "val_bpb",
         "baseline": 1.23,

@@ -24,7 +24,7 @@ CAMPAIGN_ID = str(uuid.uuid4())
 
 _PLAN = {
     "goal": "Beat val_bpb baseline.",
-    "command": "echo hello",
+    "command": {"program": "python3", "args": ["train.py"]},
     "target_file": "train.py",
     "metric": "val_bpb",
     "baseline": 1.42,
@@ -151,6 +151,7 @@ _SERVE_CONFIG = (
     "port = 8000\n"
     "proposer_timeout = 600\n"
     'state_dir = "/tmp/faberon-test-state"\n'
+    'allowed_programs = ["python"]\n'
 )
 
 # Executor-agnostic serve behavior runs against both executors.
@@ -373,6 +374,19 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["port"] == 8000
     assert data["proposer_timeout"] == 600.0
     assert data["state_dir"].endswith(".local/share/faberon")
+    assert data["allowed_programs"] == [
+        "python",
+        "python3",
+        "uv",
+        "bash",
+        "make",
+        "cargo",
+        "node",
+        "Rscript",
+        "julia",
+        "ruby",
+        "perl",
+    ]
     assert "faberon serve" in result.output
 
 
