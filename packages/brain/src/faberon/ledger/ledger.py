@@ -83,6 +83,10 @@ class SchemaError(Exception):
     """The database schema does not match what this Faberon version expects."""
 
 
+class NewerSchemaError(SchemaError):
+    """The database was stamped by a newer Faberon than this one."""
+
+
 def _migrate(conn: psycopg.Connection, version: int) -> int:
     """Apply the steps from ``version`` to SCHEMA_VERSION in one transaction.
 
@@ -117,8 +121,8 @@ def ensure_schema(conn: psycopg.Connection, *, migrate: bool) -> int | None:
     Returns the version the database was migrated from, or None when no
     migration ran. An outdated stamped database is migrated step by step
     when ``migrate`` is True, and rejected otherwise. A database stamped by
-    a newer Faberon, and any database from before schema versioning, is
-    always rejected. Raises SchemaError on any mismatch.
+    a newer Faberon is always rejected with NewerSchemaError. Any database
+    from before schema versioning is always rejected with SchemaError.
     """
     tables = {
         row[0]
@@ -134,7 +138,12 @@ def ensure_schema(conn: psycopg.Connection, *, migrate: bool) -> int | None:
         version = row[0]
         if version == SCHEMA_VERSION:
             return None
-        if version > SCHEMA_VERSION or not migrate:
+        if version > SCHEMA_VERSION:
+            raise NewerSchemaError(
+                f"the database is at schema version {version}, "
+                f"this Faberon expects {SCHEMA_VERSION}"
+            )
+        if not migrate:
             raise SchemaError(
                 f"the database is at schema version {version}, "
                 f"this Faberon expects {SCHEMA_VERSION}"

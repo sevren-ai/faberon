@@ -24,6 +24,10 @@ bash scripts/db/drop-faberon-db.sh
 faberon init
 ```
 
+## Faberon reports the database is newer than this Faberon
+
+You are running a Faberon older than the one that last wrote to the database, typically after a downgrade. The data is intact and the newer Faberon can read it. (Re)install that newer version (see "Upgrading Faberon" below). Do not recreate the database.
+
 ## Postgres broken after logout on a login node
 
 Some login nodes run systemd-logind with `RemoveIPC=yes`, which deletes your IPC objects (including Postgres's `/dev/shm` segments) when your last session ends; some also kill leftover processes. Either way Postgres misbehaves after logout, and `pg_ctl` may still report the postmaster as running while connections fail.

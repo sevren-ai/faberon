@@ -7,7 +7,13 @@ import psycopg
 import pytest
 
 from faberon import config
-from faberon.ledger import SCHEMA_VERSION, Ledger, SchemaError, ensure_schema
+from faberon.ledger import (
+    SCHEMA_VERSION,
+    Ledger,
+    NewerSchemaError,
+    SchemaError,
+    ensure_schema,
+)
 from faberon.ledger import ledger as ledger_module
 from faberon.ledger.ledger import _CREATE_SCHEMA_VERSION
 from faberon.schema import Actor, Event, EventType, Predecessor
@@ -43,12 +49,13 @@ def test_schema_fresh_database(ledger):
     assert row == (SCHEMA_VERSION,)
 
 
-def test_schema_wrong_version(ledger):
-    """A stamp from another release is rejected, not silently used."""
+@pytest.mark.parametrize("migrate", [False, True])
+def test_schema_newer_version(ledger, migrate: bool):
+    """A stamp from a newer Faberon raises NewerSchemaError, migrate or not."""
     ledger._conn.execute("UPDATE schema_version SET version = 999")
     try:
-        with pytest.raises(SchemaError, match="999"):
-            ensure_schema(ledger._conn, migrate=False)
+        with pytest.raises(NewerSchemaError, match="999"):
+            ensure_schema(ledger._conn, migrate=migrate)
     finally:
         ledger._conn.execute(
             "UPDATE schema_version SET version = %s", (SCHEMA_VERSION,)
