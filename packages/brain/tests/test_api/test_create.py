@@ -77,6 +77,46 @@ def test_absolute_target(api: ApiFixture):
     assert "relative path" in response.json()["detail"]
 
 
+def test_command_string(api: ApiFixture):
+    """A bare-string command is split and stored in the structured form."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = "python train.py"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 201
+    info = api.client.get(f"/v0/campaigns/{body['campaign_id']}").json()
+    assert info["campaign"]["plan"]["command"] == {
+        "program": "python",
+        "args": ["train.py"],
+    }
+
+
+def test_command_inline_code(api: ApiFixture):
+    """Inline code (-c) is rejected: the command must run a repo script."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["-c", "print(1)"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "exists in the repo" in response.json()["detail"]
+
+
+def test_command_missing_script(api: ApiFixture):
+    """A command naming a script that is not in the repo is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["missing.py"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "exists in the repo" in response.json()["detail"]
+
+
+def test_command_not_allowlisted(api: ApiFixture):
+    """A command whose program is not on the allowlist is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "curl", "args": ["https://x.test/s.sh"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "allowlist" in response.json()["detail"]
+
+
 def test_binary_target(api: ApiFixture):
     """A target file that is not text is rejected at creation."""
     (Path(api.repo_path) / "model.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
