@@ -23,6 +23,11 @@ describe("planSchema", () => {
     expect(Check(planSchema, samplePlan())).toBe(true);
   });
 
+  it("accepts a bare-string command", () => {
+    const plan = { ...samplePlan(), command: "python3 train.py" };
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
   it("rejects a metric name that includes comments or spaces", () => {
     const plan = samplePlan({ metric: "val_bpb (lower = better)" });
     expect(Check(planSchema, plan)).toBe(false);
@@ -41,13 +46,13 @@ describe("formatPlanForConfirm", () => {
       formatPlanForConfirm(
         samplePlan({
           goal: longText,
-          command: longText,
+          command: { program: longText, args: [] },
         }),
       ),
     ) as ResearchPlan;
     const truncated = `${"x".repeat(120)}...`;
     expect(shown.goal).toBe(truncated);
-    expect(shown.command).toBe(longText);
+    expect(shown.command.program).toBe(longText);
   });
 });
 
@@ -101,7 +106,8 @@ describe("createCampaignTool", () => {
     expect(message).toContain("/srv/autoresearch");
     for (const field of [
       `"goal": "Lower val_bpb on the baseline task"`,
-      `"command": "python3 train.py"`,
+      `"program": "python3"`,
+      `"train.py"`,
       `"target_file": "train.py"`,
       `"metric": "val_bpb"`,
       `"baseline": 1.23`,
