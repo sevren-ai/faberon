@@ -135,6 +135,18 @@ def _launch_campaign(
     lineage: Predecessor | None,
 ) -> CampaignCreated:
     """Validate the target repo and start the campaign workflow."""
+    # Campaign repos must live under the operator-configured root.
+    root = Path(config.exp_root()).expanduser().resolve()
+    repo = Path(repo_path).expanduser().resolve()
+    if not repo.is_relative_to(root):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"repo_path {repo} is outside experiment_root {root}: "
+                "move the repo under it, or widen experiment_root "
+                "(edit the config file or re-run `faberon init`)"
+            ),
+        )
     workflow_id = str(campaign_id)
 
     existing = ledger.get_campaign(campaign_id)
