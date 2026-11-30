@@ -42,14 +42,12 @@ describe("formatPlanForConfirm", () => {
         samplePlan({
           goal: longText,
           command: longText,
-          stop_conditions: [longText],
         }),
       ),
     ) as ResearchPlan;
     const truncated = `${"x".repeat(120)}...`;
     expect(shown.goal).toBe(truncated);
     expect(shown.command).toBe(longText);
-    expect(shown.stop_conditions).toEqual([truncated]);
   });
 });
 
@@ -112,7 +110,6 @@ describe("createCampaignTool", () => {
       `"max_concurrency": 1`,
       `"gpus": 1`,
       `"walltime": 30`,
-      `"budget exhausted"`,
     ]) {
       expect(message).toContain(field);
     }

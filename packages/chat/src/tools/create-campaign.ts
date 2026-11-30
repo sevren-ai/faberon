@@ -27,15 +27,14 @@ function truncateText(text: string): string {
 }
 
 /**
- * Render the plan for the confirm dialog: the full JSON, with long
- * free-text values (goal, stop conditions) truncated.
+ * Render the plan for the confirm dialog: the full JSON, with a long
+ * goal truncated.
  */
 export function formatPlanForConfirm(plan: ResearchPlan): string {
   return JSON.stringify(
     {
       ...plan,
       goal: truncateText(plan.goal),
-      stop_conditions: plan.stop_conditions.map(truncateText),
     },
     null,
     2,
