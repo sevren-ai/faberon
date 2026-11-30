@@ -25,7 +25,12 @@ from ..executor.slurm import SlurmExecutor
 from ..ledger import Ledger
 from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_branch
 from ..schema.events import Actor, Event, EventType
-from ..schema.plan import ResearchPlan, read_target_text, resolve_target_in_repo
+from ..schema.plan import (
+    ResearchPlan,
+    check_command_script,
+    read_target_text,
+    resolve_target_in_repo,
+)
 from ..workflow import (
     AgentProposer,
     CampaignRunner,
@@ -156,6 +161,16 @@ def _launch_campaign(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
+    # The command may only invoke allowlisted programs.
+    if plan.command.program not in config.allowed_programs():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"program {plan.command.program!r} is not on the allowlist: "
+                f"add it to allowed_programs in {config.config_path()}"
+            ),
+        )
+
     # A plan may not request more GPUs per job than the deployment allows.
     if max_gpus is not None and plan.gpus > max_gpus:
         raise HTTPException(
@@ -182,6 +197,12 @@ def _launch_campaign(
     # The target must be a text file.
     try:
         read_target_text(repo_path, plan.target_file)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    # The command must run a script that exists in the repo.
+    try:
+        check_command_script(repo_path, plan.command)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 

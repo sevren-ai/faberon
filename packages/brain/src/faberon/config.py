@@ -22,6 +22,19 @@ DEFAULT_PORT = 8000
 DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
+DEFAULT_ALLOWED_PROGRAMS = [
+    "python",
+    "python3",
+    "uv",
+    "bash",
+    "make",
+    "cargo",
+    "node",
+    "Rscript",
+    "julia",
+    "ruby",
+    "perl",
+]
 
 
 class ConfigError(RuntimeError):
@@ -83,6 +96,11 @@ def proposer_timeout() -> float:
 def state_dir() -> str:
     """The local executor's private state directory."""
     return _get("state_dir", raise_on_none=True)
+
+
+def allowed_programs() -> list[str]:
+    """The programs a plan's command may invoke."""
+    return list(_get("allowed_programs", raise_on_none=True))
 
 
 @overload

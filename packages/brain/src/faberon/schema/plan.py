@@ -72,6 +72,47 @@ class ResearchPlan(BaseModel):
         return value
 
 
+# Programs that execute a script file, with the flags that supply code
+# inline instead.
+_INLINE_FLAGS = {
+    "python": {"-c"},
+    "python3": {"-c"},
+    "uv": {"-c"},
+    "bash": {"-c"},
+    "sh": {"-c"},
+    "node": {"-e", "--eval"},
+    "Rscript": {"-e"},
+    "julia": {"-e", "-E", "--eval"},
+    "ruby": {"-e"},
+    "perl": {"-e", "-E"},
+}
+_SCRIPT_RUNNERS = frozenset(_INLINE_FLAGS)
+
+
+def check_command_script(repo_path: str, command: Command) -> None:
+    """Script runners must execute a script that exists inside the repo.
+
+    The script is the first argument that is an existing file in the repo.
+    An inline-code flag (``-c``, ``-e``) before it means the code never
+    touches the repo: rejected. Programs not known as script runners pass
+    unchecked.
+    """
+    if command.program not in _SCRIPT_RUNNERS:
+        return
+    repo = Path(repo_path).resolve()
+    inline = _INLINE_FLAGS[command.program]
+    for arg in command.args:
+        resolved = (repo / arg).resolve()
+        if resolved.is_relative_to(repo) and resolved.is_file():
+            return
+        if arg in inline:
+            break
+    raise ValueError(
+        f"{command.program} must run a script that exists in the repo; "
+        "inline code (for example -c) is not allowed"
+    )
+
+
 def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     """Resolve the target file inside the repo, rejecting escape.
 

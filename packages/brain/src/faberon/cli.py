@@ -30,6 +30,7 @@ _INIT_DEFAULTS = {
     "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
+    "allowed_programs": config.DEFAULT_ALLOWED_PROGRAMS,
 }
 
 
