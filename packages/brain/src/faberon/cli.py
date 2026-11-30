@@ -143,7 +143,7 @@ def serve(
         raise typer.Exit(code=2)
     if name is None:
         name = "slurm" if shutil.which("sbatch") else "local"
-    required = ["database_url", "model", *_INIT_DEFAULTS]
+    required = ["database_url", "model", "experiment_root", *_INIT_DEFAULTS]
     if name == "slurm":
         required += ["api_token", "slurm_account", "slurm_gpus"]
     missing = [key for key in required if not settings.get(key)]
