@@ -76,9 +76,8 @@ The slash commands and tools are listed in [docs/chat.md](docs/chat.md). The cha
 The following features are [planned](docs/design/roadmap.md) for the very near future:
 
 - Running experiments in parallel (git worktrees and a job queue)
-- Editing multiple files per experiment, and supporting repos that are not Python
+- Editing multiple files per experiment
 - Sharper judgment: confidence measures, eval-suite regression checks, hard constraint gates
-- Follow-up campaigns that start from the best kept commit of a finished campaign
 - Security boundaries to guard against LLM-written code
 - Multi-user campaigns with per-user identity, budgets, and approvals
 
