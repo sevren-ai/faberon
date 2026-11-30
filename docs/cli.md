@@ -8,7 +8,7 @@ The `faberon` command is installed with the brain (see [install.md](install.md))
 faberon init
 ```
 
-Setup wizard. Generates the API token, asks for the LLM model and, on a Slurm cluster, the account, then writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
+Setup wizard. Generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account, then writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
 
 ## faberon serve
 
@@ -28,7 +28,7 @@ Run it inside `tmux` or `screen` so it survives your SSH session.
 faberon create <plan.json> [repo] [--poll SECONDS] [--branch NAME]
 ```
 
-Submits a research plan and starts a campaign. The plan file is validated before submission; invalid JSON and plan-schema violations are reported one field per line. `repo` defaults to the current directory and must be a clean git working tree. Prints the campaign ID and the workflow ID.
+Submits a research plan and starts a campaign. The plan file is validated before submission; invalid JSON and plan-schema violations are reported one field per line. `repo` defaults to the current directory and must be a clean git working tree under `experiment_root` (see [configure-faberon.md](configure-faberon.md)). Prints the campaign ID and the workflow ID.
 
 - `--poll, -p`: poll interval in seconds for job status checks (default 30).
 - `--branch, -b`: working branch to adopt or create. Defaults to a fresh `faberon/<short-id>` branch.
