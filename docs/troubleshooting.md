@@ -2,6 +2,10 @@
 
 Procedures for when a running Faberon misbehaves.
 
+## Campaign creation fails: `must run a script that exists in the repo`
+
+For the interpreters on `allowed_programs` (`python`, `bash`, `node`, and friends), the command must name a script that exists in the repo, committed before creation. Inline code (`python -c`, `node -e`) is rejected for the same reason: Faberon runs committed code, so every experiment stays a git commit. Move the code into a script file in the repo and point the command at it. The same error fires when the script path is wrong: a typo, a missing file, or a path outside the repo.
+
 ## `faberon init` cannot connect, but Postgres is running
 
 On a no-sudo (login node) install, `FABERON_PG_URL` in `~/.config/faberon/postgres.env` may be missing the database password. 
