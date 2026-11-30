@@ -399,6 +399,39 @@ def test_campaign_dies_on_misconfiguration(dbos, repo, tmp_path):
     assert ended.payload["stop_reason"] == "error"
 
 
+def test_campaign_dies_on_binary_target(dbos, repo):
+    """A target that is not text ends the campaign with a clear crash event."""
+    (repo / "weights.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
+    runtime = Runtime(
+        FakeExecutor(),
+        Ledger(config.database_url()),
+        config_name=f"campaign-{uuid.uuid4().hex}",
+    )
+    DBOS.register_instance(runtime)
+    runner = CampaignRunner(runtime, proposer=FakeProposer())
+    campaign_id = uuid.uuid4()
+    setup = CampaignSetup(
+        campaign_id=campaign_id,
+        plan=make_plan(max_experiments=1, target_file="weights.bin"),
+        poll_interval_seconds=0.05,
+        repo_path=str(repo),
+        branch="main",
+    )
+    DBOS.launch()
+
+    with pytest.raises(ValueError, match="not a UTF-8 text file"):
+        runner.run_campaign(setup)
+
+    ledger = Ledger(config.database_url())
+    events = list(ledger.tail(campaign_id))
+    ledger.close()
+    crashed = next(e for e in events if e.type == EventType.CAMPAIGN_CRASHED)
+    assert crashed.payload["error"] == "ValueError"
+    assert "weights.bin" in crashed.reason
+    ended = next(e for e in events if e.type == EventType.CAMPAIGN_ENDED)
+    assert ended.payload["stop_reason"] == "error"
+
+
 def test_campaign_stops_on_budget(dbos, repo, tmp_path):
     """The loop stops once burned GPU-hours reach the budget."""
     runtime = Runtime(

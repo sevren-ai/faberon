@@ -77,6 +77,27 @@ def test_absolute_target(api: ApiFixture):
     assert "relative path" in response.json()["detail"]
 
 
+def test_binary_target(api: ApiFixture):
+    """A target file that is not text is rejected at creation."""
+    (Path(api.repo_path) / "model.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
+    _git(api.repo_path, "add", "model.bin")
+    _git(api.repo_path, "commit", "-m", "add binary")
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["target_file"] = "model.bin"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not a UTF-8 text file" in response.json()["detail"]
+
+
+def test_missing_target(api: ApiFixture):
+    """A target file that does not exist is rejected at creation."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["target_file"] = "missing.py"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not readable" in response.json()["detail"]
+
+
 def test_non_repo(api: ApiFixture, tmp_path):
     """A repo path that is not a git repository is rejected at creation."""
     body = _create_body(str(uuid.uuid4()), str(tmp_path))

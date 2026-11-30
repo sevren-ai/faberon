@@ -25,14 +25,6 @@ class ResearchPlan(BaseModel):
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
 
-    @field_validator("target_file")
-    @classmethod
-    def _target_is_python(cls, value: str) -> str:
-        """The proposer's output is parsed as Python, so the target must be one."""
-        if not value.lower().endswith(".py"):
-            raise ValueError("target_file must be a Python file (.py)")
-        return value
-
     @field_validator("metric")
     @classmethod
     def _metric_is_a_bare_name(cls, value: str) -> str:
@@ -59,3 +51,18 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     if not resolved.is_relative_to(repo):
         raise ValueError("target_file must stay inside the repo")
     return resolved
+
+
+def read_target_text(repo_path: str, target_file: str) -> str:
+    """Resolve the target inside the repo and read it as UTF-8 text.
+
+    Raises ValueError naming the target
+    when it is missing, unreadable, or not UTF-8 text.
+    """
+    resolved = resolve_target_in_repo(repo_path, target_file)
+    try:
+        return resolved.read_text()
+    except UnicodeDecodeError as e:
+        raise ValueError(f"target_file {target_file!r} is not a UTF-8 text file") from e
+    except OSError as e:
+        raise ValueError(f"target_file {target_file!r} is not readable: {e}") from e
