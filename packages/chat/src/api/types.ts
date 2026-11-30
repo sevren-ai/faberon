@@ -3,9 +3,14 @@
  * but will be automatically generated later through an OpenAPI spec later.
  */
 
+export interface Command {
+  program: string;
+  args: string[];
+}
+
 export interface ResearchPlan {
   goal: string;
-  command: string;
+  command: Command;
   target_file: string;
   metric: string;
   baseline: number;
@@ -43,10 +48,19 @@ export interface CampaignInfo {
   stop_reason?: string | null;
 }
 
+/**
+ * Plan shape accepted on writes: the command may be a bare string, which the
+ * brain splits shell-style, or the structured form. Reads always show the
+ * structured form.
+ */
+export type ResearchPlanInput = Omit<ResearchPlan, "command"> & {
+  command: string | Command;
+};
+
 /** POST /v0/campaigns body. */
 export interface CampaignCreate {
   campaign_id: string;
-  plan: ResearchPlan;
+  plan: ResearchPlanInput;
   repo_path: string;
   branch?: string;
   poll_interval_seconds: number;
