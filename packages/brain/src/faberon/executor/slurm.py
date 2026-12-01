@@ -2,12 +2,20 @@
 
 import dataclasses
 import logging
+import os
 import shlex
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult
+from .protocol import (
+    JobInfo,
+    JobState,
+    SubmitRequest,
+    SubmitResult,
+    _sanitize_job_id,
+)
 
 # Prefix keeps Faberon job names apart from unrelated jobs on a shared cluster
 JOB_NAME_PREFIX = "faberon:"
@@ -205,15 +213,31 @@ class SlurmExecutor:
         existing = self._find_job_by_name(job_name)
         if existing is not None:
             return SubmitResult(job_id=existing, gpus=gpus, walltime=walltime)
+        scratch = (
+            Path(request.cwd)
+            / ".faberon"
+            / "scratch"
+            / _sanitize_job_id(request.submission_key)
+        )
+        # The one place the job may write; private to the submitting user.
+        scratch.mkdir(parents=True, exist_ok=True)
+        os.chmod(scratch, 0o700)
+        container = ContainerSpec(
+            image=self._container_image,
+            repo=request.cwd,
+            scratch=str(scratch),
+            readonly_mounts=tuple(request.readonly_mounts),
+        )
         result = subprocess.run(
             _render_sbatch(
                 job_name,
                 self._account,
                 request.argv,
-                cwd=request.cwd,
+                cwd=str(scratch),
                 output=request.output_path,
                 gpus=gpus,
                 time_limit=walltime,
+                container=container,
             ),
             capture_output=True,
             text=True,

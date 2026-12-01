@@ -40,6 +40,7 @@ class ExperimentSetup(BaseModel):
     index: int = Field(ge=1)
     sha: str = Field(min_length=1)
     gpus: int = Field(default=1, ge=1)
+    readonly_mounts: list[str] = Field(default_factory=list)
 
 
 class CampaignSetup(BaseModel):

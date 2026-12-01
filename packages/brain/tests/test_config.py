@@ -92,6 +92,7 @@ def test_optional_accessors_return_none(config_file):
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
     assert config.container_image() is None
+    assert config.readonly_root() is None
     assert config.max_time() is None
 
 

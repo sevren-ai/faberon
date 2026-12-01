@@ -59,7 +59,9 @@ def resolve_readonly_mounts(root: str | None, mounts: list[str]) -> list[str]:
     if not mounts:
         return []
     if root is None:
-        raise ValueError("plan has readonly_mounts, but no Faberon readonly_root is configured")
+        raise ValueError(
+            "plan has readonly_mounts, but no Faberon readonly_root is configured"
+        )
     resolved_root = Path(root).resolve()
     resolved = []
     for mount in mounts:

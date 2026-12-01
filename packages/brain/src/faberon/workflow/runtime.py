@@ -35,6 +35,7 @@ class Runtime:
         walltime: int,
         repo_path: str,
         gpus: int,
+        readonly_mounts: list[str],
     ) -> SubmitResult:
         """Start the job on the cluster. Idempotent on submission_key."""
         output_path = _get_job_log_path(repo_path, submission_key)
@@ -47,6 +48,7 @@ class Runtime:
             gpus=gpus,
             output_path=str(output_path),
             cwd=repo_path,
+            readonly_mounts=readonly_mounts,
         )
         return self.executor.submit(request)
 
@@ -101,6 +103,7 @@ class Runtime:
             setup.walltime,
             setup.repo_path,
             setup.gpus,
+            setup.readonly_mounts,
         )
         job_id = submitted.job_id
         self.record_event_step(

@@ -143,6 +143,11 @@ def container_image(raise_on_none: bool = False) -> str | None:
     return _get("container_image", raise_on_none=raise_on_none)
 
 
+def readonly_root() -> str | None:
+    """Allowlist root for a plan's ``readonly_mounts``, or None to forbid them."""
+    return _get("readonly_root")
+
+
 def max_time() -> int | None:
     """The walltime cap in minutes, or None for no cap."""
     value = _get("max_time")

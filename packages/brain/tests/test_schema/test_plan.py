@@ -121,7 +121,7 @@ def test_resolve_readonly_mounts_empty():
 
 def test_resolve_no_readonly_root(tmp_path):
     """Without a configured root, any mount is rejected."""
-    with pytest.raises(ValueError, match="no readonly_root"):
+    with pytest.raises(ValueError, match="no Faberon readonly_root"):
         resolve_readonly_mounts(None, [str(tmp_path)])
 
 
