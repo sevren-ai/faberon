@@ -30,6 +30,7 @@ class SubmitRequest(BaseModel):
     gpus: int = Field(default=1, ge=1)
     output_path: str = Field(min_length=1)
     cwd: str = Field(min_length=1)
+    readonly_mounts: list[str] = Field(default_factory=list)
 
     @property
     def argv(self) -> list[str]:

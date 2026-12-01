@@ -259,9 +259,7 @@ def test_serve_slurm_requires_token_and_account(
     assert "slurm_account" in result.output
 
 
-def test_serve_slurm_image(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_serve_slurm_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The Slurm executor needs container_image: jobs always run in a container."""
     _serve_setup(tmp_path, monkeypatch, _SERVE_SLURM, with_image=False)
     result = runner.invoke(cli.app, ["serve"])
@@ -269,9 +267,7 @@ def test_serve_slurm_image(
     assert "container_image" in result.output
 
 
-def test_serve_slurm_nonexisting_image(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_serve_slurm_nonexisting_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A container_image pointing at a missing file fails the preflight."""
     _serve_setup(
         tmp_path,

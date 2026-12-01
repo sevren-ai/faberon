@@ -24,6 +24,7 @@ class ResearchPlan(BaseModel):
     max_concurrency: int = Field(default=1, ge=1)
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
+    readonly_mounts: list[str] = Field(default_factory=list)
 
     @field_validator("metric")
     @classmethod

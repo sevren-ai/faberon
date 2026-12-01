@@ -14,10 +14,12 @@ import pytest
 from faberon.executor import JobState
 from faberon.executor.protocol import JobInfo, SubmitRequest
 from faberon.executor.slurm import (
+    ContainerSpec,
     SlurmExecutor,
     _map_state,
     _parse_exit_code,
     _parse_sacct_line,
+    _render_container_args,
     _render_sbatch,
     _render_script,
 )
@@ -35,6 +37,78 @@ def test_container_image_exist(tmp_path):
     """Construction refuses a missing image: jobs always run in a container."""
     with pytest.raises(ValueError, match="does not exist"):
         SlurmExecutor("minerva", container_image=str(tmp_path / "missing.sqsh"))
+
+
+def test_render_script_sandbox():
+    """A sandboxed script drops the network before exec'ing the command."""
+    script = _render_script(["python", "train.py", "--x=1 2"], sandbox=True)
+    assert script == "#!/bin/sh\nset -eu\nexec unshare -n python train.py '--x=1 2'\n"
+
+
+def test_render_container_args():
+    """The pyxis flags are all rendered correctly."""
+    spec = ContainerSpec(
+        image="/img/f.sqsh",
+        repo="/home/u/repo",
+        scratch="/home/u/repo/.faberon/scratch/k1",
+    )
+    assert _render_container_args(spec, gpus=2) == [
+        "--container-image=/img/f.sqsh",
+        "--no-container-mount-home",
+        "--container-mounts=/home/u/repo:/home/u/repo:ro,"
+        "/home/u/repo/.faberon/scratch/k1:/home/u/repo/.faberon/scratch/k1",
+        "--container-remap-root",
+        "--export=ALL,NVIDIA_VISIBLE_DEVICES=all",
+        "--container-env=NVIDIA_VISIBLE_DEVICES",
+    ]
+
+
+def test_render_readonly_mounts():
+    """Data mounts sit between the repo and the scratch mount, all read-only."""
+    spec = ContainerSpec(
+        image="/i",
+        repo="/r",
+        scratch="/s/k1",
+        readonly_mounts=("/data/imagenet", "/data/weights"),
+    )
+    args = _render_container_args(spec, gpus=1)
+    assert args[2] == (
+        "--container-mounts=/r:/r:ro,"
+        "/data/imagenet:/data/imagenet:ro,"
+        "/data/weights:/data/weights:ro,"
+        "/s/k1:/s/k1"
+    )
+
+
+def test_render_container_args_cpu_only():
+    """CPU-only jobs skip the GPU environment wiring."""
+    spec = ContainerSpec(image="/i", repo="/r", scratch="/s")
+    args = _render_container_args(spec, gpus=0)
+    assert not any("NVIDIA" in a for a in args)
+
+
+def test_render_sbatch_with_container():
+    """A containerized job gets the pyxis flags and the sandboxed script."""
+    spec = ContainerSpec(image="/i", repo="/r", scratch="/s/k1")
+    args = _render_sbatch(
+        "faberon:exp-1",
+        "minerva",
+        ["python", "train.py"],
+        cwd="/s/k1",
+        time_limit=60,
+        container=spec,
+    )
+    assert args[-2] == "--wrap"
+    assert args[-1] == _render_script(["python", "train.py"], sandbox=True)
+    assert args[1:7] == [
+        "--parsable",
+        "--account=minerva",
+        "--job-name=faberon:exp-1",
+        "--gres=gpu:1",
+        "--time=60",
+        "--chdir=/s/k1",
+    ]
+    assert args[7:-2] == _render_container_args(spec, gpus=1)
 
 
 def test_render_script():

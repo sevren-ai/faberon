@@ -1,5 +1,6 @@
 """Slurm executor: real sbatch/sacct/scancel adapter."""
 
+import dataclasses
 import logging
 import shlex
 import subprocess
@@ -33,13 +34,51 @@ _FAILED_STATES = {
 }
 
 
-def _render_script(command: Sequence[str]) -> str:
+@dataclasses.dataclass(frozen=True)
+class ContainerSpec:
+    """What a job needs to run sandboxed: the image plus the two bind mounts."""
+
+    image: str
+    repo: str
+    scratch: str
+    readonly_mounts: tuple[str, ...] = ()
+
+
+def _render_script(command: Sequence[str], *, sandbox: bool = False) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
     quoted = " ".join(shlex.quote(a) for a in command)
-    script += "exec " + quoted + "\n"
+    if sandbox:
+        # Drop the job into an empty network namespace before its command runs.
+        script += "exec unshare -n " + quoted + "\n"
+    else:
+        script += "exec " + quoted + "\n"
     return script
+
+
+def _render_container_args(spec: ContainerSpec, *, gpus: int) -> list[str]:
+    """The pyxis flags that confine one job."""
+    mounts = [f"{spec.repo}:{spec.repo}:ro"]
+    mounts += [f"{path}:{path}:ro" for path in spec.readonly_mounts]
+    # Scratch comes last, so it shadows its own subdirectory of the repo.
+    mounts.append(f"{spec.scratch}:{spec.scratch}")
+    args = [
+        f"--container-image={spec.image}",
+        "--no-container-mount-home",
+        f"--container-mounts={','.join(mounts)}",
+        # Root in the container's user namespace: needed for unshare -n.
+        "--container-remap-root",
+    ]
+    if gpus > 0:
+        # enroot's NVIDIA hook reads NVIDIA_VISIBLE_DEVICES from the container
+        # environment; --export sets it on the job, --container-env preserves
+        # it into the container.
+        args += [
+            "--export=ALL,NVIDIA_VISIBLE_DEVICES=all",
+            "--container-env=NVIDIA_VISIBLE_DEVICES",
+        ]
+    return args
 
 
 def _render_sbatch(
@@ -51,6 +90,7 @@ def _render_sbatch(
     output: str | None = None,
     gpus: int = 1,
     time_limit: int,
+    container: ContainerSpec | None = None,
 ) -> list[str]:
     args = [
         "sbatch",
@@ -63,7 +103,11 @@ def _render_sbatch(
     ]
     if output is not None:
         args.append(f"--output={output}")
-    args += ["--wrap", _render_script(command)]
+    sandbox = container is not None
+    if sandbox:
+        args += _render_container_args(container, gpus=gpus)
+    script = _render_script(command, sandbox=sandbox)
+    args += ["--wrap", script]
     return args
 
 
