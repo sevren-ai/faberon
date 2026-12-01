@@ -54,6 +54,27 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     return resolved
 
 
+def resolve_readonly_mounts(root: str | None, mounts: list[str]) -> list[str]:
+    """Validate and resolve a plan's read-only mounts, rejecting escape."""
+    if not mounts:
+        return []
+    if root is None:
+        raise ValueError("plan has readonly_mounts, but no Faberon readonly_root is configured")
+    resolved_root = Path(root).resolve()
+    resolved = []
+    for mount in mounts:
+        path = Path(mount)
+        if not path.is_absolute():
+            raise ValueError(f"readonly_mounts entry {mount!r} must be absolute")
+        path = path.resolve()
+        if not path.is_relative_to(resolved_root):
+            raise ValueError(f"readonly_mounts entry {mount!r} escapes readonly_root")
+        if not path.is_dir():
+            raise ValueError(f"readonly_mounts entry {mount!r} is not a directory")
+        resolved.append(str(path))
+    return resolved
+
+
 def read_target_text(repo_path: str, target_file: str) -> str:
     """Resolve the target inside the repo and read it as UTF-8 text.
 
