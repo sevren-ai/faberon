@@ -12,9 +12,12 @@ pass to sbatch/squeue/sacct/scancel are accepted and that real Slurm output
 is parsed correctly.
 """
 
+import os
+import shlex
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -120,3 +123,56 @@ def test_submit_same_key(executor: SlurmExecutor):
     first = executor.submit(_request("echo hello", key))
     second = executor.submit(_request("echo hello", key))
     assert first == second
+
+
+@pytest.fixture(scope="module")
+def container_image() -> str:
+    """A small SIF on a filesystem the compute nodes can see.
+
+    Builds docker://alpine:3 once into a cache dir under $HOME, which the
+    deployment model assumes is shared with the compute nodes. The pull
+    needs egress on the login node; without it (or without apptainer) the
+    test skips. FABERON_TEST_CONTAINER_IMAGE overrides the path.
+    """
+    override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
+    if override:
+        return override
+    path = Path.home() / ".cache" / "faberon-tests" / "alpine-3.sif"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            [
+                "sh",
+                "-lc",
+                "module load Apptainer 2>/dev/null || true; "
+                f"apptainer build {shlex.quote(str(path))} docker://alpine:3",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            pytest.skip(
+                "cannot build the test image (no apptainer on the login node, "
+                f"or no egress): {result.stderr.strip()}"
+            )
+    return str(path)
+
+
+def test_apptainer_gpu(executor: SlurmExecutor, container_image: str):
+    """A job on a compute node runs in Apptainer and sees the GPU via --nv.
+
+    The command is the invocation the v0.4.0 sandboxing work plans to
+    render: module load, then apptainer exec with the confinement flags.
+    nvidia-smi is bound from the host by --nv and exits nonzero when no
+    GPU is visible, so exit code 0 proves module load, container start,
+    the network-off flags, and GPU passthrough all work on the node.
+    """
+    inner = (
+        "module load Apptainer && "
+        "apptainer exec --nv --net --network none --cleanenv --containall "
+        f"{shlex.quote(container_image)} nvidia-smi"
+    )
+    key = f"test-apptainer-{uuid.uuid4().hex[:8]}"
+    job_id = executor.submit(_request(f"sh -lc {shlex.quote(inner)}", key)).job_id
+    assert _wait_for_terminal(executor, job_id) == JobState.COMPLETED
+    assert executor.get_status(job_id).exit_code == 0
