@@ -14,6 +14,7 @@ is parsed correctly.
 
 import os
 import shlex
+import shutil
 import subprocess
 import time
 import uuid
@@ -129,58 +130,79 @@ def test_submit_same_key(executor: SlurmExecutor):
 
 @pytest.fixture(scope="module")
 def container_image() -> str:
-    """A small SIF on a filesystem the compute nodes can see.
+    """A small glibc enroot squashfs on a filesystem the compute nodes see.
 
-    Builds docker://alpine:3 once into a cache dir under $HOME, which the
-    deployment model assumes is shared with the compute nodes. The pull
-    needs egress on the login node; without it (or without apptainer) the
-    test skips. FABERON_TEST_CONTAINER_IMAGE overrides the path.
+    Imports docker://ubuntu:24.04 once into a cache dir under $HOME, which
+    the deployment model assumes is shared with the compute nodes. The
+    import needs enroot and GNU parallel on the login node (user-space
+    installs under ~/.local/bin are honored) plus login-node egress;
+    without them the test skips. The base must be glibc, not musl: the
+    NVIDIA hook mounts host binaries such as nvidia-smi into the
+    container. FABERON_TEST_CONTAINER_IMAGE overrides the path.
     """
     override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
     if override:
         return override
-    path = Path.home() / ".cache" / "faberon-tests" / "alpine-3.sif"
+    if not shutil.which("enroot"):
+        pytest.skip("no enroot on the login node")
+    path = Path.home() / ".cache" / "faberon-tests" / "ubuntu-24.04.sqsh"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env["PATH"] = f"{Path.home()}/.local/bin:{env['PATH']}"
         result = subprocess.run(
-            [
-                "sh",
-                "-lc",
-                "module load Apptainer 2>/dev/null || true; "
-                f"apptainer build {shlex.quote(str(path))} docker://alpine:3",
-            ],
+            ["enroot", "import", "-o", str(path), "docker://ubuntu:24.04"],
             capture_output=True,
             text=True,
+            env=env,
         )
         if result.returncode != 0:
             pytest.skip(
-                "cannot build the test image (no apptainer on the login node, "
-                f"or no egress): {result.stderr.strip()}"
+                "cannot import the test image (no GNU parallel on the login "
+                f"node, or no egress): {result.stderr.strip()}"
             )
     return str(path)
 
 
-def test_apptainer_gpu(executor: SlurmExecutor, container_image: str, tmp_path):
-    """A job on a compute node runs in Apptainer and sees the GPU via --nv.
+def test_pyxis_container_confinement(
+    executor: SlurmExecutor, container_image: str, tmp_path, monkeypatch
+):
+    """One job verifies the four confinement properties of the v0.4.0 sandbox.
 
-    The command is the invocation the v0.4.0 sandboxing work plans to
-    render: module load, then apptainer exec with the confinement flags.
-    nvidia-smi is bound from the host by --nv and exits nonzero when no
-    GPU is visible, so exit code 0 proves module load, container start,
-    the network-off flags, and GPU passthrough all work on the node.
+    Mirrors what the Slurm executor will render, passed to sbatch through
+    the PYXIS_* environment variables: a pre-imported squashfs, the repo
+    bind-mounted read-only, a writable scratch dir, no home mount,
+    remap-root so the job can drop its own network with unshare -n (pyxis
+    on the reference cluster has no network flag), and the NVIDIA hook fed
+    via --export plus --container-env. Distinct exit codes name the failed
+    property: 11 no GPU, 12 repo writable, 13 network reachable, 14
+    scratch not writable.
 
     The job log goes to tmp_path (the shared filesystem under cluster.sh)
-    so a failure can show what apptainer said.
+    so a failure can show what the job said.
     """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("PYXIS_CONTAINER_IMAGE", container_image)
+    monkeypatch.setenv("PYXIS_CONTAINER_MOUNTS", f"{repo}:/repo:ro,{scratch}:/work")
+    monkeypatch.setenv("PYXIS_CONTAINER_MOUNT_HOME", "0")
+    monkeypatch.setenv("PYXIS_CONTAINER_REMAP_ROOT", "1")
+    monkeypatch.setenv("PYXIS_CONTAINER_ENV", "NVIDIA_VISIBLE_DEVICES")
+    monkeypatch.setenv("NVIDIA_VISIBLE_DEVICES", "all")
     inner = (
-        "module load Apptainer && "
-        "apptainer exec --nv --net --network none --cleanenv --containall "
-        f"{shlex.quote(container_image)} nvidia-smi"
+        "nvidia-smi -L | grep -q 'GPU 0' || exit 11; "
+        "touch /repo/faberon-ro-check 2>/dev/null && exit 12; "
+        "getent hosts example.com >/dev/null 2>&1 && exit 13; "
+        "touch /work/faberon-rw-check || exit 14"
     )
-    key = f"test-apptainer-{uuid.uuid4().hex[:8]}"
+    key = f"test-pyxis-{uuid.uuid4().hex[:8]}"
     job_id = executor.submit(
         _request(
-            f"sh -lc {shlex.quote(inner)}", key, str(tmp_path / f"{key}-%j.out")
+            f"unshare -n sh -c {shlex.quote(inner)}",
+            key,
+            str(tmp_path / f"{key}-%j.out"),
         )
     ).job_id
     state = _wait_for_terminal(executor, job_id)
@@ -191,4 +213,4 @@ def test_apptainer_gpu(executor: SlurmExecutor, container_image: str, tmp_path):
         else "<no job log produced>"
     )
     assert state == JobState.COMPLETED, f"job {job_id} log:\n{tail}"
-    assert executor.get_status(job_id).exit_code == 0
+    assert executor.get_status(job_id).exit_code == 0, f"job {job_id} log:\n{tail}"
