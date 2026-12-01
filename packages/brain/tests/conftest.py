@@ -78,7 +78,11 @@ def pytest_configure() -> None:
             _postgres_note = f"database_url must not point at {TEST_DB_NAME}"
         else:
             _postgres_note = f"cannot parse database_url {base_url!r}"
-    values = {key: real[key] for key in ("model", "slurm_account") if real.get(key)}
+    values = {
+        key: real[key]
+        for key in ("model", "slurm_account", "container_image")
+        if real.get(key)
+    }
     if test_url:
         values["database_url"] = test_url
     # The generated config must be complete, as serve demands.

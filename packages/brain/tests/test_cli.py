@@ -161,11 +161,20 @@ _SERVE_SLURM = (
 
 
 def _serve_setup(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str = ""
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_config: str = "",
+    with_image: bool = True,
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
-    config_file.write_text(_SERVE_CONFIG + extra_config)
+    text = _SERVE_CONFIG + extra_config
+    if with_image:
+        # The Slurm executor requires a container image; the local one ignores it.
+        image = tmp_path / "image.sqsh"
+        image.touch()
+        text += f'container_image = "{image}"\n'
+    config_file.write_text(text)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     # Serve preflights the DB; stub the probe, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
@@ -250,6 +259,31 @@ def test_serve_slurm_requires_token_and_account(
     assert "slurm_account" in result.output
 
 
+def test_serve_slurm_image(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """The Slurm executor needs container_image: jobs always run in a container."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_SLURM, with_image=False)
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "container_image" in result.output
+
+
+def test_serve_slurm_nonexisting_image(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A container_image pointing at a missing file fails the preflight."""
+    _serve_setup(
+        tmp_path,
+        monkeypatch,
+        _SERVE_SLURM + f'container_image = "{tmp_path}/missing.sqsh"\n',
+        with_image=False,
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "does not exist" in result.output
+
+
 @pytest.mark.no_sbatch
 def test_serve_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch on PATH, serve picks the local executor."""
@@ -294,6 +328,7 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
+        + f'container_image = "{tmp_path}/image.sqsh"\n'
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"

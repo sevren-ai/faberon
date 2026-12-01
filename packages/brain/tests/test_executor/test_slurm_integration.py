@@ -33,12 +33,13 @@ _POLL_INTERVAL_S = 1.0
 
 
 @pytest.fixture
-def executor(tmp_path) -> SlurmExecutor:
+def executor(tmp_path, container_image: str) -> SlurmExecutor:
     account = config.slurm_account()
     # The slurm account exists or this test would have been skipped
     assert account is not None
     return SlurmExecutor(
         account=account,
+        container_image=container_image,
         max_walltime=10,
     )
 

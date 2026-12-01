@@ -4,6 +4,7 @@ import logging
 import shlex
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 
 from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult
 
@@ -114,10 +115,16 @@ class SlurmExecutor:
         self,
         account: str,
         *,
+        container_image: str,
         max_gpus: int | None = None,
         max_walltime: int | None = None,
     ) -> None:
+        # jobs always run in the container.
+        image = Path(container_image).expanduser()
+        if not image.is_file():
+            raise ValueError(f"container_image {image} does not exist or is not a file")
         self._account = account
+        self._container_image = str(image)
         self._max_gpus = max_gpus
         self._max_walltime = max_walltime
 

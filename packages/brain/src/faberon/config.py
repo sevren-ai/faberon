@@ -130,6 +130,19 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
     return int(value) if value is not None else None
 
 
+@overload
+def container_image(raise_on_none: Literal[True]) -> str: ...
+
+
+@overload
+def container_image(raise_on_none: bool = False) -> str | None: ...
+
+
+def container_image(raise_on_none: bool = False) -> str | None:
+    """The enroot squashfs Slurm jobs run in, or None for the local executor."""
+    return _get("container_image", raise_on_none=raise_on_none)
+
+
 def max_time() -> int | None:
     """The walltime cap in minutes, or None for no cap."""
     value = _get("max_time")

@@ -23,6 +23,20 @@ from faberon.executor.slurm import (
 )
 
 
+@pytest.fixture
+def image(tmp_path) -> str:
+    """A stand-in container image: the executor only checks it exists."""
+    path = tmp_path / "image.sqsh"
+    path.touch()
+    return str(path)
+
+
+def test_container_image_exist(tmp_path):
+    """Construction refuses a missing image: jobs always run in a container."""
+    with pytest.raises(ValueError, match="does not exist"):
+        SlurmExecutor("minerva", container_image=str(tmp_path / "missing.sqsh"))
+
+
 def test_render_script():
     """The batch script is a strict sh script that execs the quoted command."""
     script = _render_script(["echo", "a b", "$X"])
@@ -62,9 +76,11 @@ def test_render_sbatch():
         (1, 1, 1),  # smallest valid values
     ],
 )
-def test_effective_walltime(walltime, max_walltime, expected):
+def test_effective_walltime(walltime, max_walltime, expected, image):
     """The walltime is clamped to the configured cap, unchanged at or under it."""
-    executor = SlurmExecutor("minerva", max_walltime=max_walltime)
+    executor = SlurmExecutor(
+        "minerva", container_image=image, max_walltime=max_walltime
+    )
     request = SubmitRequest(
         command="echo hello",
         submission_key="k",
@@ -75,9 +91,9 @@ def test_effective_walltime(walltime, max_walltime, expected):
     assert executor._get_effective_walltime(request) == expected
 
 
-def test_effective_walltime_no_cap():
+def test_effective_walltime_no_cap(image):
     """Without a configured cap, the requested walltime passes through."""
-    executor = SlurmExecutor("minerva")
+    executor = SlurmExecutor("minerva", container_image=image)
     request = SubmitRequest(
         command="echo hello",
         submission_key="k",
@@ -98,8 +114,8 @@ def test_effective_walltime_no_cap():
         (1, 1, 1),  # smallest valid values
     ],
 )
-def test_effective_gpus(gpus, max_gpus, expected):
-    executor = SlurmExecutor("minerva", max_gpus=max_gpus)
+def test_effective_gpus(gpus, max_gpus, expected, image):
+    executor = SlurmExecutor("minerva", container_image=image, max_gpus=max_gpus)
     request = SubmitRequest(
         command="echo hello",
         submission_key="k",
@@ -111,8 +127,8 @@ def test_effective_gpus(gpus, max_gpus, expected):
     assert executor._effective_gpus(request) == expected
 
 
-def test_gpu_clamp_warning(caplog):
-    executor = SlurmExecutor("minerva", max_gpus=4)
+def test_gpu_clamp_warning(caplog, image):
+    executor = SlurmExecutor("minerva", container_image=image, max_gpus=4)
     request = SubmitRequest(
         command="echo hello",
         submission_key="k",
@@ -126,8 +142,8 @@ def test_gpu_clamp_warning(caplog):
     assert "requested 8 GPUs, clamped to the deployment cap of 4" in caplog.text
 
 
-def test_walltime_clamp_warning(caplog):
-    executor = SlurmExecutor("minerva", max_walltime=60)
+def test_walltime_clamp_warning(caplog, image):
+    executor = SlurmExecutor("minerva", container_image=image, max_walltime=60)
     request = SubmitRequest(
         command="echo hello",
         submission_key="k",

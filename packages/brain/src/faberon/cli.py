@@ -145,12 +145,20 @@ def serve(
         name = "slurm" if shutil.which("sbatch") else "local"
     required = ["database_url", "model", *_INIT_DEFAULTS]
     if name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus"]
+        required += ["api_token", "slurm_account", "slurm_gpus", "container_image"]
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
+    if name == "slurm":
+        image = Path(settings["container_image"]).expanduser()
+        if not image.is_file():
+            echo(
+                f"container_image {image} does not exist or is not a file",
+                err=True,
+            )
+            raise typer.Exit(code=2)
     db_url = settings["database_url"]
     if err := _probe_db(db_url):
         echo(f"cannot connect to Postgres at {_redact(db_url)}: {err}", err=True)
