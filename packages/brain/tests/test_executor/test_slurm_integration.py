@@ -69,14 +69,16 @@ def _wait_for_terminal(executor: SlurmExecutor, job_id: str) -> JobState:
     )
 
 
-def _request(command: str, key: str) -> SubmitRequest:
+def _request(
+    command: str, key: str, output_path: str = "/tmp/faberon-it-%j.out"
+) -> SubmitRequest:
     return SubmitRequest.model_validate(
         {
             "command": command,
             "submission_key": key,
             "walltime": 10,
             # %j expands to the Slurm job id.
-            "output_path": "/tmp/faberon-it-%j.out",
+            "output_path": output_path,
             # /tmp exists on every node, so --chdir succeeds anywhere.
             "cwd": "/tmp",
         }
@@ -158,7 +160,7 @@ def container_image() -> str:
     return str(path)
 
 
-def test_apptainer_gpu(executor: SlurmExecutor, container_image: str):
+def test_apptainer_gpu(executor: SlurmExecutor, container_image: str, tmp_path):
     """A job on a compute node runs in Apptainer and sees the GPU via --nv.
 
     The command is the invocation the v0.4.0 sandboxing work plans to
@@ -166,6 +168,9 @@ def test_apptainer_gpu(executor: SlurmExecutor, container_image: str):
     nvidia-smi is bound from the host by --nv and exits nonzero when no
     GPU is visible, so exit code 0 proves module load, container start,
     the network-off flags, and GPU passthrough all work on the node.
+
+    The job log goes to tmp_path (the shared filesystem under cluster.sh)
+    so a failure can show what apptainer said.
     """
     inner = (
         "module load Apptainer && "
@@ -173,6 +178,17 @@ def test_apptainer_gpu(executor: SlurmExecutor, container_image: str):
         f"{shlex.quote(container_image)} nvidia-smi"
     )
     key = f"test-apptainer-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(_request(f"sh -lc {shlex.quote(inner)}", key)).job_id
-    assert _wait_for_terminal(executor, job_id) == JobState.COMPLETED
+    job_id = executor.submit(
+        _request(
+            f"sh -lc {shlex.quote(inner)}", key, str(tmp_path / f"{key}-%j.out")
+        )
+    ).job_id
+    state = _wait_for_terminal(executor, job_id)
+    log = tmp_path / f"{key}-{job_id}.out"
+    tail = (
+        log.read_text(errors="replace")[-4000:]
+        if log.exists()
+        else "<no job log produced>"
+    )
+    assert state == JobState.COMPLETED, f"job {job_id} log:\n{tail}"
     assert executor.get_status(job_id).exit_code == 0
