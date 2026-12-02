@@ -81,6 +81,7 @@ def test_required_accessors_raise(config_file):
         config.proposer_timeout,
         config.state_dir,
         config.allowed_programs,
+        config.exp_root,
     ):
         with pytest.raises(config.ConfigError, match="run `faberon init`"):
             accessor()
