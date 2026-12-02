@@ -574,7 +574,8 @@ def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch
         "_ensure_schema",
         lambda url, migrate=False: calls.append(migrate) or None,
     )
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n")
+    # Postgres URL (default), model, executor, repo root (default).
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 0
     assert calls == [True]
 
