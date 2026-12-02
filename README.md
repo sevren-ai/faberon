@@ -41,7 +41,7 @@ Follow [the install guide](docs/install.md). It has two tracks: a workstation yo
 
 > ⚠️ Faberon executes unsandboxed LLM-generated code, with your user's (or the Slurm job's) permissions, and it rewrites the target repo as it experiments. Only point it at repos and clusters where that is acceptable.
 
-The install guide ends with `faberon init`, which writes your settings (API token, database, model, executor) to `~/.config/faberon/config.toml`. With that in place, start the API inside `tmux` or `screen` so it survives your SSH session:
+The install guide ends with `faberon init`, which writes your settings (API token, database, model, executor, experiment root) to `~/.config/faberon/config.toml`. With that in place, start the API inside `tmux` or `screen` so it survives your SSH session:
 
 ```bash
 faberon serve

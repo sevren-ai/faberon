@@ -144,7 +144,7 @@ def serve(
         raise typer.Exit(code=2)
     if name is None:
         name = "slurm" if shutil.which("sbatch") else "local"
-    required = ["database_url", "model", *_INIT_DEFAULTS]
+    required = ["database_url", "model", "experiment_root", *_INIT_DEFAULTS]
     if name == "slurm":
         required += ["api_token", "slurm_account", "slurm_gpus"]
     missing = [key for key in required if not settings.get(key)]
@@ -462,6 +462,17 @@ def init() -> None:
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+
+    while True:
+        root_input = typer.prompt(
+            "Experiment repo root (campaigns may only use repos under it)",
+            default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
+        )
+        root = Path(root_input).expanduser().resolve()
+        if root.is_dir():
+            break
+        echo(f"{root} does not exist; enter an existing directory")
+    values["experiment_root"] = str(root)
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")

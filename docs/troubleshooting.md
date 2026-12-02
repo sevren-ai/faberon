@@ -2,6 +2,10 @@
 
 Procedures for when a running Faberon misbehaves.
 
+## Campaign creation fails: `repo_path is outside experiment_root`
+
+Campaigns are confined to experiment repos under `experiment_root`, a config setting prompted by `faberon init` that defaults to your home directory. Either move the repo under that root, or widen the root to the parent of your experiment repos (edit the config file or re-run `faberon init`). Then create the campaign again.
+
 ## `faberon init` cannot connect, but Postgres is running
 
 On a no-sudo (login node) install, `FABERON_PG_URL` in `~/.config/faberon/postgres.env` may be missing the database password. 
