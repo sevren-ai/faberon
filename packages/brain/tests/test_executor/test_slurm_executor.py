@@ -58,7 +58,6 @@ def test_render_container_args():
         "--container-mounts=/home/u/repo:/home/u/repo:ro,"
         "/home/u/repo/.faberon/scratch/k1:/home/u/repo/.faberon/scratch/k1",
         "--container-remap-root",
-        "--export=ALL,NVIDIA_VISIBLE_DEVICES=all",
         "--container-env=NVIDIA_VISIBLE_DEVICES",
     ]
 

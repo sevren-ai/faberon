@@ -80,12 +80,10 @@ def _render_container_args(spec: ContainerSpec, *, gpus: int) -> list[str]:
     ]
     if gpus > 0:
         # enroot's NVIDIA hook reads NVIDIA_VISIBLE_DEVICES from the container
-        # environment; --export sets it on the job, --container-env preserves
-        # it into the container.
-        args += [
-            "--export=ALL,NVIDIA_VISIBLE_DEVICES=all",
-            "--container-env=NVIDIA_VISIBLE_DEVICES",
-        ]
+        # environment; --container-env preserves it from the job environment,
+        # where submit() sets it. The --export=ALL,var=val form gets batch
+        # jobs killed on the reference cluster, so it is not used.
+        args.append("--container-env=NVIDIA_VISIBLE_DEVICES")
     return args
 
 
@@ -236,6 +234,11 @@ class SlurmExecutor:
             scratch=str(scratch),
             readonly_mounts=tuple(request.readonly_mounts),
         )
+        env = None
+        if gpus > 0:
+            # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
+            # submission environment, so the value must be present there.
+            env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "all"}
         result = subprocess.run(
             _render_sbatch(
                 job_name,
@@ -249,6 +252,7 @@ class SlurmExecutor:
             ),
             capture_output=True,
             text=True,
+            env=env,
         )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "sbatch failed")
