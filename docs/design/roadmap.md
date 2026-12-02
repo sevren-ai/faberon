@@ -3,14 +3,12 @@
 **Status:** living document. Features planned for the near future, plus open questions that affect that work. Updated whenever plans or decisions change, by humans or by agents (see `AGENTS.md`). Stable architecture lives in [design.md](design.md). Speculative ideas and deferred options live in [future.md](future.md). This doc is not a history: git records what shipped and why.
 
 **Current focus:** 
-* v0.3.2 (drafter + campaign succession): [v0.3.2.md](v0.3.2.md).
 * v0.4.0 (security): [v0.4.0.md](v0.4.0.md).
 
 ## Phases
 
 A version is a milestone release, not the whole roadmap. Each phase becomes its own version with its own design doc when its design review happens.
 
-- **v0.3.2: drafter + campaign succession.** The drafter: conversational intake in the chat interface that interviews the human and drafts a plan, submitted through the same create path as a hand-written one. A finished campaign can get a successor (same plan, fresh budget). A successor endpoint starts the new campaign from the predecessor's best kept commit and the ledger records the succession. Also live progress in `CampaignInfo` (experiments done, GPU-hours burned, baseline to current best), derived from the ledger.
 - **v0.4.0: security.** Contain the three attack surfaces: LLM-written code (container sandboxing, static policy on proposals), API access (structured `command`, Unix socket auth), and local executor (resource limits, confined working directory, optional Docker container). See [v0.4.0.md](v0.4.0.md).
 - **v0.5.0: scale + portable operation.** Concurrency-limited queue for ablations (git worktrees arrive here, one linked working tree per job on its own commit, shared venv and data); real budget enforcement if not already covered by the gate work; epilog webhook once egress is verified; restart drills as routine. Scheduler-specific knobs (`--partition`, QoS) land here too, behind the executor interface now that two executors exist. Also the single-machine lifecycle: `faberon serve` becomes `faberon start` (background-by-default, with `faberon stop` and a foreground escape hatch), and it bootstraps and restarts Postgres (the open question below). Also contract tooling: with the v0 API settled, generate the chat interface's TypeScript types from the brain's OpenAPI spec (replacing the hand-maintained `types.ts`) and commit JSON Schema / OpenAPI goldens so contract drift fails CI.
 - **v0.6.0: research quality.** Judgment quality (robust confidence measure, repeated runs aggregated into the keep/discard threshold, eval-suite non-regression backpressure, constraint-aware gates); living notes file; free-text stop conditions. The ledger records parent and new sha so the lineage tree is reconstructable.
