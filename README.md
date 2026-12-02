@@ -69,7 +69,7 @@ faberon chat
 
 The slash commands and tools are listed in [docs/chat.md](docs/chat.md). The chat interface and CLI speak to the same API, use whichever is most convenient to you.
 
-> See this [runbook](https://github.com/sevren-ai/faberon/discussions/95) for using v0.3.1 with a Slurm cluster.
+> See this [runbook](https://github.com/sevren-ai/faberon/discussions/136) for using v0.3.2 with the drafter in Faberon Chat.
 
 ## Future work
 
