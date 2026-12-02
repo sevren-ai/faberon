@@ -43,7 +43,7 @@ def dbos() -> Iterator[None]:
     DBOS.destroy()
 
 
-def test_experiment_on_slurm(dbos, tmp_path):
+def test_experiment_on_slurm(dbos, tmp_path, container_image):
     """One experiment runs on Slurm end to end: submit, poll, parse, judge, record."""
     # The job prints the metric to stdout, which lands in the job log at
     # {repo}/.faberon/{submission_key}.out; the workflow parses it from there.
@@ -53,6 +53,7 @@ def test_experiment_on_slurm(dbos, tmp_path):
     assert account is not None
     executor = SlurmExecutor(
         account=account,
+        container_image=container_image,
         max_walltime=10,
     )
     ledger = Ledger(faberon_config.database_url())

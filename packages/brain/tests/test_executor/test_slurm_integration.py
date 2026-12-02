@@ -11,13 +11,10 @@ pass to sbatch/squeue/sacct/scancel are accepted and that real Slurm output
 is parsed correctly.
 """
 
-import os
 import shlex
-import shutil
 import subprocess
 import time
 import uuid
-from pathlib import Path
 
 import pytest
 
@@ -130,42 +127,6 @@ def test_submit_same_key(executor: SlurmExecutor, tmp_path):
     first = executor.submit(_request("echo hello", key, str(tmp_path)))
     second = executor.submit(_request("echo hello", key, str(tmp_path)))
     assert first == second
-
-
-@pytest.fixture(scope="module")
-def container_image() -> str:
-    """A small glibc enroot squashfs on a filesystem the compute nodes see.
-
-    Imports docker://ubuntu:24.04 once into a cache dir under $HOME, which
-    the deployment model assumes is shared with the compute nodes. The
-    import needs enroot and GNU parallel on the login node (user-space
-    installs under ~/.local/bin are honored) plus login-node egress;
-    without them the test skips. The base must be glibc, not musl: the
-    NVIDIA hook mounts host binaries such as nvidia-smi into the
-    container. FABERON_TEST_CONTAINER_IMAGE overrides the path.
-    """
-    override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
-    if override:
-        return override
-    if not shutil.which("enroot"):
-        pytest.skip("no enroot on the login node")
-    path = Path.home() / ".cache" / "faberon-tests" / "ubuntu-24.04.sqsh"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        env["PATH"] = f"{Path.home()}/.local/bin:{env['PATH']}"
-        result = subprocess.run(
-            ["enroot", "import", "-o", str(path), "docker://ubuntu:24.04"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        if result.returncode != 0:
-            pytest.skip(
-                "cannot import the test image (no GNU parallel on the login "
-                f"node, or no egress): {result.stderr.strip()}"
-            )
-    return str(path)
 
 
 def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
