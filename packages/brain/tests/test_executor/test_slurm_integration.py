@@ -2,10 +2,9 @@
 
 Unlike test_slurm_executor.py, these submit real jobs via sbatch and poll
 sacct/squeue. They are skipped by default to avoid accidental job
-submission. Opt in with FABERON_SLURM_INTEGRATION=1, typically on the
-login node:
-
-    FABERON_SLURM_INTEGRATION=1 uv run pytest -m slurm
+submission. Run them through scripts/test/cluster.sh on the login node:
+every job's working directory is bind-mounted into a container, so the
+tests need a basetemp on the shared filesystem, not the login node's /tmp.
 
 These verify the Slurm contract the unit tests cannot: that the flags we
 pass to sbatch/squeue/sacct/scancel are accepted and that real Slurm output
@@ -72,8 +71,13 @@ def _wait_for_terminal(executor: SlurmExecutor, job_id: str) -> JobState:
 
 
 def _request(
-    command: str, key: str, output_path: str = "/tmp/faberon-it-%j.out"
+    command: str,
+    key: str,
+    cwd: str,
+    output_path: str = "/tmp/faberon-it-%j.out",
 ) -> SubmitRequest:
+    # cwd must be on the shared filesystem: the sandbox bind-mounts it as
+    # the job's repo and creates the scratch dir under it.
     return SubmitRequest.model_validate(
         {
             "command": command,
@@ -81,51 +85,50 @@ def _request(
             "walltime": 10,
             # %j expands to the Slurm job id.
             "output_path": output_path,
-            # /tmp exists on every node, so --chdir succeeds anywhere.
-            "cwd": "/tmp",
+            "cwd": cwd,
         }
     )
 
 
-def test_submit_success(executor: SlurmExecutor):
+def test_submit_success(executor: SlurmExecutor, tmp_path):
     """A submitted job completes on the cluster with exit code 0."""
     key = f"test-true-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(_request("true", key)).job_id
+    job_id = executor.submit(_request("true", key, str(tmp_path))).job_id
     assert _wait_for_terminal(executor, job_id) == JobState.COMPLETED
     assert executor.get_status(job_id).exit_code == 0
 
 
-def test_submit_failure(executor: SlurmExecutor):
+def test_submit_failure(executor: SlurmExecutor, tmp_path):
     """A failing job returns with a nonzero exit code."""
     key = f"test-false-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(_request("false", key)).job_id
+    job_id = executor.submit(_request("false", key, str(tmp_path))).job_id
     assert _wait_for_terminal(executor, job_id) == JobState.FAILED
     assert executor.get_status(job_id).exit_code != 0
 
 
-def test_terminal_jobs_report_elapsed(executor: SlurmExecutor):
+def test_terminal_jobs_report_elapsed(executor: SlurmExecutor, tmp_path):
     """Terminal status carries ElapsedRaw seconds; the budget depends on it."""
     key = f"test-elapsed-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(_request("sleep 2", key)).job_id
+    job_id = executor.submit(_request("sleep 2", key, str(tmp_path))).job_id
     _wait_for_terminal(executor, job_id)
     info = executor.get_status(job_id)
     assert info.elapsed_seconds is not None
     assert info.elapsed_seconds >= 2.0
 
 
-def test_cancel(executor: SlurmExecutor):
+def test_cancel(executor: SlurmExecutor, tmp_path):
     """Ensure that a cancellation request goes through correctly."""
     key = f"test-sleep-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(_request("sleep 300", key)).job_id
+    job_id = executor.submit(_request("sleep 300", key, str(tmp_path))).job_id
     executor.cancel(job_id)
     assert _wait_for_terminal(executor, job_id) == JobState.CANCELLED
 
 
-def test_submit_same_key(executor: SlurmExecutor):
+def test_submit_same_key(executor: SlurmExecutor, tmp_path):
     """A duplicate submission key returns the same Slurm job id."""
     key = f"test-idem-{uuid.uuid4().hex[:8]}"
-    first = executor.submit(_request("echo hello", key))
-    second = executor.submit(_request("echo hello", key))
+    first = executor.submit(_request("echo hello", key, str(tmp_path)))
+    second = executor.submit(_request("echo hello", key, str(tmp_path)))
     assert first == second
 
 
@@ -165,47 +168,43 @@ def container_image() -> str:
     return str(path)
 
 
-def test_pyxis_container_confinement(
-    executor: SlurmExecutor, container_image: str, tmp_path, monkeypatch
-):
-    """One job verifies the four confinement properties of the v0.4.0 sandbox.
+def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
+    """One job verifies the sandbox properties of the production render.
 
-    Mirrors what the Slurm executor will render, passed to sbatch through
-    the PYXIS_* environment variables: a pre-imported squashfs, the repo
-    bind-mounted read-only, a writable scratch dir, no home mount,
-    remap-root so the job can drop its own network with unshare -n (pyxis
-    on the reference cluster has no network flag), and the NVIDIA hook fed
-    via --export plus --container-env. Distinct exit codes name the failed
-    property: 11 no GPU, 12 repo writable, 13 network reachable, 14
-    scratch not writable.
+    The executor renders the pyxis flags and the unshare -n wrapper from
+    the request alone: repo as cwd, a data dir as readonly_mounts.
+    Distinct exit codes name the failed property: 11 no GPU, 12 repo
+    writable, 13 network reachable, 14 scratch not writable, 15 data
+    mount missing or writable.
 
     The job log goes to tmp_path (the shared filesystem under cluster.sh)
     so a failure can show what the job said.
     """
     repo = tmp_path / "repo"
     repo.mkdir()
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    monkeypatch.setenv("PYXIS_CONTAINER_IMAGE", container_image)
-    monkeypatch.setenv("PYXIS_CONTAINER_MOUNTS", f"{repo}:/repo:ro,{scratch}:/work")
-    monkeypatch.setenv("PYXIS_CONTAINER_MOUNT_HOME", "0")
-    monkeypatch.setenv("PYXIS_CONTAINER_REMAP_ROOT", "1")
-    monkeypatch.setenv("PYXIS_CONTAINER_ENV", "NVIDIA_VISIBLE_DEVICES")
-    monkeypatch.setenv("NVIDIA_VISIBLE_DEVICES", "all")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "marker").write_text("ro\n")
     inner = (
         "nvidia-smi -L | grep -q 'GPU 0' || exit 11; "
-        "touch /repo/faberon-ro-check 2>/dev/null && exit 12; "
+        f"touch {shlex.quote(str(repo))}/faberon-ro-check 2>/dev/null && exit 12; "
         "getent hosts example.com >/dev/null 2>&1 && exit 13; "
-        "touch /work/faberon-rw-check || exit 14"
+        "touch faberon-rw-check || exit 14; "
+        f"grep -q ro {shlex.quote(str(data / 'marker'))} || exit 15; "
+        f"touch {shlex.quote(str(data))}/faberon-ro-check 2>/dev/null && exit 15"
     )
     key = f"test-pyxis-{uuid.uuid4().hex[:8]}"
-    job_id = executor.submit(
-        _request(
-            f"unshare -n sh -c {shlex.quote(inner)}",
-            key,
-            str(tmp_path / f"{key}-%j.out"),
-        )
-    ).job_id
+    request = SubmitRequest.model_validate(
+        {
+            "command": f"sh -c {shlex.quote(inner)}",
+            "submission_key": key,
+            "walltime": 10,
+            "output_path": str(tmp_path / f"{key}-%j.out"),
+            "cwd": str(repo),
+            "readonly_mounts": [str(data)],
+        }
+    )
+    job_id = executor.submit(request).job_id
     state = _wait_for_terminal(executor, job_id)
     log = tmp_path / f"{key}-{job_id}.out"
     tail = (
