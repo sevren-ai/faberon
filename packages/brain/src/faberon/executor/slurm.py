@@ -156,6 +156,14 @@ def _map_state(
     raise ValueError(f"unrecognized Slurm state: {slurm_state!r}")
 
 
+def pyxis_available() -> bool:
+    """True when sbatch exposes the pyxis plugin's --container-image option."""
+    if shutil.which("sbatch") is None:
+        return False
+    result = subprocess.run(["sbatch", "--help"], capture_output=True, text=True)
+    return "--container-image" in result.stdout
+
+
 class SlurmExecutor:
     """Executor backed by a local Slurm install.
 
