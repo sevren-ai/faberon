@@ -260,11 +260,15 @@ def test_serve_slurm_requires_token_and_account(
 
 
 def test_serve_slurm_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The Slurm executor needs container_image: jobs always run in a container."""
+    """Without a configured or default image, serve points at image build."""
+    monkeypatch.setattr(
+        cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "missing.sqsh")
+    )
     _serve_setup(tmp_path, monkeypatch, _SERVE_SLURM, with_image=False)
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "container_image" in result.output
+    assert "no container image" in result.output
+    assert "faberon image build" in result.output
 
 
 def test_serve_slurm_nonexisting_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -277,7 +281,67 @@ def test_serve_slurm_nonexisting_image(tmp_path, monkeypatch: pytest.MonkeyPatch
     )
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "does not exist" in result.output
+    assert "no container image" in result.output
+
+
+def test_image_build_missing_containerfile(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A missing Containerfile fails with guidance."""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(tmp_path / "missing")]
+    )
+    assert result.exit_code == 2
+    assert "run from the repo checkout" in result.output
+
+
+def test_image_build_no_builder(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Without docker or podman, the command prints the manual route."""
+    from faberon import image as image_mod
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    monkeypatch.setattr(image_mod, "_builder", lambda: None)
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "o.sqsh"))
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert result.exit_code == 2
+    assert "no image builder" in result.output
+
+
+def test_image_build_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A successful build writes container_image; a re-run is idempotent."""
+    from faberon import image as image_mod
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    output = tmp_path / "out.sqsh"
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+
+    def fake_build(containerfile, output):
+        output.touch()
+
+    monkeypatch.setattr(image_mod, "build_image", fake_build)
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert result.exit_code == 0
+    assert "image ready" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["container_image"] == str(output)
+
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert "up to date" in result.output
 
 
 @pytest.mark.no_sbatch
@@ -410,9 +474,17 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.sbatch
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """With sbatch present, init defaults to Slurm and asks for the account."""
+    from faberon import image as image_mod
+
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: slurm), account, GPUs (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n")
+
+    def no_build(*args):
+        raise image_mod.ImageBuildError("no builder in the test")
+
+    monkeypatch.setattr(image_mod, "build_image", no_build)
+    # Postgres URL (default), model, executor (default: slurm), account, GPUs
+    # (default), image build offer (default: yes, and it fails harmlessly here).
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "slurm"
@@ -421,6 +493,27 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
     assert "env" not in data
+
+
+@pytest.mark.sbatch
+def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """init offers to build the job image and registers it on success."""
+    from faberon import image as image_mod
+
+    config_file = _init_env(tmp_path, monkeypatch)
+    output = tmp_path / "faberon.sqsh"
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))
+
+    def fake_build(containerfile, out):
+        out.touch()
+
+    monkeypatch.setattr(image_mod, "build_image", fake_build)
+    # Same prompts as test_init_slurm; the offer is accepted with the default yes.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
+    assert result.exit_code == 0
+    assert "image ready" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["container_image"] == str(output)
 
 
 @pytest.mark.no_sbatch

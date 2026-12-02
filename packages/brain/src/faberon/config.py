@@ -22,6 +22,7 @@ DEFAULT_PORT = 8000
 DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
+DEFAULT_CONTAINER_IMAGE = os.path.join(DEFAULT_STATE_DIR, "faberon.sqsh")
 
 
 class ConfigError(RuntimeError):
@@ -130,17 +131,9 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
     return int(value) if value is not None else None
 
 
-@overload
-def container_image(raise_on_none: Literal[True]) -> str: ...
-
-
-@overload
-def container_image(raise_on_none: bool = False) -> str | None: ...
-
-
-def container_image(raise_on_none: bool = False) -> str | None:
-    """The enroot squashfs Slurm jobs run in, or None for the local executor."""
-    return _get("container_image", raise_on_none=raise_on_none)
+def container_image() -> str:
+    """The image file Slurm jobs run in: the configured path, or the default."""
+    return _get("container_image") or DEFAULT_CONTAINER_IMAGE
 
 
 def readonly_root() -> str | None:

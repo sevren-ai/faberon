@@ -393,7 +393,7 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     gpus = config.slurm_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
-        container_image=config.container_image(raise_on_none=True),
+        container_image=config.container_image(),
         max_gpus=gpus,
         max_walltime=config.max_time(),
     )

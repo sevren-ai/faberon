@@ -193,6 +193,11 @@ def container_image() -> str:
     override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
     if override:
         return override
+    # Prefer the real deployment image when it exists: what runs is what
+    # gets tested.
+    deployment = Path(config.DEFAULT_CONTAINER_IMAGE).expanduser()
+    if deployment.is_file():
+        return str(deployment)
     if not shutil.which("enroot"):
         pytest.skip("no enroot on the login node")
     path = Path.home() / ".cache" / "faberon-tests" / "ubuntu-24.04.sqsh"

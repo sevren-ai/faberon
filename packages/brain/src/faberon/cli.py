@@ -47,6 +47,8 @@ app = typer.Typer(
     help="Faberon: run autonomous ML research campaigns.",
     no_args_is_help=True,
 )
+image_app = typer.Typer(help="The Slurm job image.", no_args_is_help=True)
+app.add_typer(image_app, name="image")
 
 
 def _print_version(value: bool) -> None:
@@ -145,19 +147,19 @@ def serve(
         name = "slurm" if shutil.which("sbatch") else "local"
     required = ["database_url", "model", *_INIT_DEFAULTS]
     if name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus", "container_image"]
+        required += ["api_token", "slurm_account", "slurm_gpus"]
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
     if name == "slurm":
-        image = Path(settings["container_image"]).expanduser()
+        image = Path(
+            settings.get("container_image") or config.DEFAULT_CONTAINER_IMAGE
+        ).expanduser()
         if not image.is_file():
-            echo(
-                f"container_image {image} does not exist or is not a file",
-                err=True,
-            )
+            echo(f"no container image at {image}", err=True)
+            echo("build it with: faberon image build", err=True)
             raise typer.Exit(code=2)
     db_url = settings["database_url"]
     if err := _probe_db(db_url):
@@ -402,6 +404,21 @@ def init() -> None:
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+    if executor == "slurm":
+        image_path = Path(config.container_image()).expanduser()
+        if not image_path.is_file():
+            if typer.confirm("No container image yet. Build it now?", default=True):
+                from . import image as image_mod
+
+                try:
+                    image_mod.build_image(Path("docs/Containerfile"), image_path)
+                except image_mod.ImageBuildError as exc:
+                    echo(str(exc), err=True)
+                else:
+                    image_mod.register_in_config(image_path)
+                    echo(f"image ready at {image_path}")
+            else:
+                echo("build it later with: faberon image build")
     echo("start the server with: faberon serve")
 
 
@@ -678,6 +695,38 @@ def chat(ctx: typer.Context) -> None:
     if shim is not None:
         os.execvp(shim, [shim, *ctx.args])
     _print_chat_install_guidance()
+
+
+@image_app.command("build")
+def image_build(
+    containerfile: Path = Option(
+        Path("docs/Containerfile"),
+        "--containerfile",
+        help="The image definition to build.",
+    ),
+) -> None:
+    """Build the job image and register it as container_image."""
+    from . import image as image_mod
+
+    if not containerfile.is_file():
+        echo(
+            f"no {containerfile}: run from the repo checkout, or pass --containerfile",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    output = Path(config.container_image()).expanduser()
+    if image_mod.image_is_current(containerfile, output):
+        echo(f"image is up to date at {output}")
+        return
+    echo(f"building the job image from {containerfile} ...")
+    try:
+        image_mod.build_image(containerfile, output)
+    except image_mod.ImageBuildError as exc:
+        echo(str(exc), err=True)
+        raise typer.Exit(code=2) from None
+    if image_mod.register_in_config(output):
+        echo(f"wrote container_image to {config.config_path()}")
+    echo(f"image ready at {output}")
 
 
 def main() -> None:

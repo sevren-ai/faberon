@@ -1,0 +1,24 @@
+# Reference image for Faberon's Slurm job sandbox.
+#
+# Build (on the login node, or anywhere with a builder):
+#   docker build -t faberon-image:local -f docs/Containerfile docs/
+# Import (on the login node):
+#   enroot import -o ~/.local/share/faberon/faberon.sqsh dockerd://faberon-image:local
+#
+# Jobs run with no network: everything the experiment needs at runtime
+# must be installed here, at build time. Larger toolchains (torch, CUDA
+# libraries) either go in this file or reach the job through a
+# readonly_mounts directory; see docs/configure-faberon.md.
+
+# glibc, not musl: the NVIDIA hook mounts host binaries such as
+# nvidia-smi into the container, and they need the glibc loader.
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        python3 \
+        python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv, the default runner for experiment commands.
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
