@@ -5,6 +5,7 @@ import tomllib
 import uuid
 
 import httpx2
+import psycopg
 import pytest
 import uvicorn
 from typer.testing import CliRunner
@@ -16,6 +17,7 @@ from faberon.api.app import (
     create_app_local,
     create_app_slurm,
 )
+from faberon.ledger import NewerSchemaError, SchemaError
 from faberon.schema import EventType
 
 runner = CliRunner()
@@ -167,8 +169,9 @@ def _serve_setup(
     config_file = tmp_path / "config.toml"
     config_file.write_text(_SERVE_CONFIG + extra_config)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
-    # Serve preflights the DB; stub the probe, there is no live Postgres here.
+    # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
+    monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
     captured = {}
     monkeypatch.setattr(
         uvicorn, "run", lambda *a, **kw: captured.update({"args": a, "kwargs": kw})
@@ -318,6 +321,7 @@ def _init_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     monkeypatch.setattr(cli, "_POSTGRES_ENV_PATH", tmp_path / "postgres.env")
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
+    monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
     return config_file
 
 
@@ -465,6 +469,118 @@ def test_init_fails_when_createdb_fails(tmp_path, monkeypatch: pytest.MonkeyPatc
     assert result.exit_code == 2
     assert "could not create the database" in result.output
     assert not config_file.exists()
+
+
+def test_init_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database with no migration path: init fails before writing anything."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: SchemaError(
+            "the database is out-dated and does not have schema versioning "
+            "& migration options"
+        ),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "out-dated" in result.output
+    assert "no migration path" in result.output
+    assert not config_file.exists()
+
+
+def test_init_schema_newer(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database from a newer Faberon: init advises upgrading, not recreating."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: NewerSchemaError(
+            "the database is at schema version 99, this Faberon expects 1"
+        ),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "newer Faberon" in result.output
+    assert "no migration path" not in result.output
+    assert "discarded" not in result.output
+    assert not config_file.exists()
+
+
+def test_init_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database error during the schema check is not a schema mismatch."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: psycopg.OperationalError("connection reset"),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "could not verify the database schema" in result.output
+    assert "connection reset" in result.output
+    assert "schema does not match" not in result.output
+    assert "discarded" not in result.output
+    assert not config_file.exists()
+
+
+def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """init lets the schema check migrate, so upgrades keep their data."""
+    _init_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: calls.append(migrate) or None,
+    )
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n")
+    assert result.exit_code == 0
+    assert calls == [True]
+
+
+def test_serve_fails_on_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve refuses to start against a mismatched schema and points at init."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: SchemaError("the database is at schema version 0"),
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "faberon init" in result.output
+
+
+def test_serve_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve reports a database error as such, not as a schema mismatch."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: psycopg.OperationalError("connection reset"),
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "could not verify the database schema" in result.output
+    assert "schema does not match" not in result.output
+    assert "faberon init" not in result.output
+
+
+def test_serve_never_migrates(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve only verifies the schema; init is the one that migrates."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: calls.append(migrate) or None,
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 0
+    assert calls == [False]
 
 
 def test_list(api_client):
