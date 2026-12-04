@@ -89,7 +89,6 @@ def test_required_accessors_raise(config_file):
 def test_optional_accessors_return_none(config_file):
     """Optional settings return None; absence is the value, not a default."""
     assert config.api_token() is None
-    assert config.executor() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
     assert config.max_time() is None

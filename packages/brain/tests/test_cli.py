@@ -492,8 +492,7 @@ def test_init_requires_running_postgres(tmp_path, monkeypatch: pytest.MonkeyPatc
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "_probe_db", lambda url: "connection refused")
     monkeypatch.setattr(cli, "_is_server_up", lambda url: "connection refused")
-    # Postgres URL (default); init exits before further prompts.
-    result = runner.invoke(cli.app, ["init"], input="\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 2
     assert "cannot connect to Postgres" in result.output
     assert "connection refused" in result.output
@@ -506,7 +505,7 @@ def test_init_fails_when_createdb_fails(tmp_path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(cli, "_probe_db", lambda url: "database missing")
     monkeypatch.setattr(cli, "_is_server_up", lambda url: None)
     monkeypatch.setattr(cli, "_create_db", lambda url, pg_env: None)
-    result = runner.invoke(cli.app, ["init"], input="\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 2
     assert "could not create the database" in result.output
     assert not config_file.exists()
@@ -523,7 +522,7 @@ def test_init_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
             "& migration options"
         ),
     )
-    result = runner.invoke(cli.app, ["init"], input="\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 2
     assert "the database schema does not match this Faberon version" in result.output
     assert "out-dated" in result.output
@@ -541,7 +540,7 @@ def test_init_schema_newer(tmp_path, monkeypatch: pytest.MonkeyPatch):
             "the database is at schema version 99, this Faberon expects 1"
         ),
     )
-    result = runner.invoke(cli.app, ["init"], input="\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 2
     assert "the database schema does not match this Faberon version" in result.output
     assert "newer Faberon" in result.output
@@ -558,7 +557,7 @@ def test_init_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch
         "_ensure_schema",
         lambda url, migrate=False: psycopg.OperationalError("connection reset"),
     )
-    result = runner.invoke(cli.app, ["init"], input="\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 2
     assert "could not verify the database schema" in result.output
     assert "connection reset" in result.output
