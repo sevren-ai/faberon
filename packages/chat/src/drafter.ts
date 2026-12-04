@@ -20,7 +20,7 @@ For the baseline, you may offer to run the experiment once (from the target repo
 The final plan needs these fields:
 - repo_path: path to the experiment repo on the shared filesystem. Confirmed up front.
 - goal: what the campaign tries to achieve, in plain prose.
-- command: the command that kicks of each experiment, e.g. "python3 train.py".
+- command: the program and arguments each experiment runs, e.g. {"program": "python3", "args": ["train.py"]} or the plain string "python3 train.py". The program must be on the brain's allowlist (default: python, python3, uv, bash, make, cargo, node, Rscript, julia, ruby, perl). Script runners must name a script that exists in the repo; inline code (e.g. python -c) is rejected.
 - target_file: the file the proposer edits, relative to the repo root, e.g. "train.py".
 - metric: the metric under optimization, e.g. "val_bpb". The job log must print a line naming it followed by a float, e.g. "val_bpb: 1.10". Use the bare name only, without comments like "(lower is better)": the brain rejects the plan otherwise.
 - baseline: the metric value of the starting commit.

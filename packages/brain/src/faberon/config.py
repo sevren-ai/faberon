@@ -23,6 +23,19 @@ DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
 DEFAULT_EXP_ROOT = os.path.expanduser("~")
+DEFAULT_ALLOWED_PROGRAMS = [
+    "python",
+    "python3",
+    "uv",
+    "bash",
+    "make",
+    "cargo",
+    "node",
+    "Rscript",
+    "julia",
+    "ruby",
+    "perl",
+]
 
 
 class ConfigError(RuntimeError):
@@ -89,6 +102,11 @@ def state_dir() -> str:
 def exp_root() -> str:
     """The directory campaign repos must live under."""
     return _get("experiment_root", raise_on_none=True)
+
+
+def allowed_programs() -> list[str]:
+    """The programs a plan's command may invoke."""
+    return list(_get("allowed_programs", raise_on_none=True))
 
 
 @overload
@@ -166,6 +184,8 @@ def _toml_value(value: Any) -> str:
         return json.dumps(value)
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value)
     return str(value)
 
 

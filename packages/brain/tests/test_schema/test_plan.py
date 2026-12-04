@@ -3,13 +3,19 @@
 import pytest
 from pydantic import ValidationError
 
-from faberon.schema import MIN_PROSE_LENGTH, ResearchPlan, resolve_target_in_repo
+from faberon.schema import (
+    MIN_PROSE_LENGTH,
+    Command,
+    ResearchPlan,
+    resolve_target_in_repo,
+)
+from faberon.schema.plan import check_command_script
 
 
 def _minimal_plan(**overrides) -> ResearchPlan:
     data = {
         "goal": "Beat the measured val_bpb baseline on autoresearch.",
-        "command": "uv run train.py",
+        "command": {"program": "uv", "args": ["run", "train.py"]},
         "target_file": "train.py",
         "metric": "val_bpb",
         "baseline": 1.23,
@@ -35,6 +41,107 @@ def test_plan_rejects_blank_goal():
         _minimal_plan(goal="")
 
 
+def test_command_string_split():
+    """A bare string command is split shell-style into program and args."""
+    plan = _minimal_plan(command="uv run train.py")
+    assert plan.command.program == "uv"
+    assert plan.command.args == ["run", "train.py"]
+    assert plan.command.argv == ["uv", "run", "train.py"]
+
+
+def test_command_string_quoting():
+    """Quoted segments survive as single args."""
+    plan = _minimal_plan(command='bash train.sh "a b"')
+    assert plan.command.argv == ["bash", "train.sh", "a b"]
+
+
+def test_command_string_unbalanced_quote():
+    """An unbalanced quote is rejected as unsplittable."""
+    with pytest.raises(ValidationError, match="splittable"):
+        _minimal_plan(command="echo 'oops")
+
+
+def test_command_empty_string_rejected():
+    """A blank command string is rejected."""
+    with pytest.raises(ValidationError, match="empty"):
+        _minimal_plan(command="  ")
+
+
+def test_command_program_bare_name():
+    """A program path would name an executable directly, bypassing the allowlist."""
+    with pytest.raises(ValidationError, match="bare name"):
+        _minimal_plan(command={"program": "/usr/bin/python", "args": ["train.py"]})
+
+
+def test_command_args_default_empty():
+    """Args default to empty: argv is the program alone."""
+    plan = _minimal_plan(command={"program": "make"})
+    assert plan.command.argv == ["make"]
+
+
+def _repo_with_scripts(tmp_path):
+    (tmp_path / "train.py").write_text("print('val_bpb: 1.0')\n")
+    (tmp_path / "train.sh").write_text("echo val_bpb: 1.0\n")
+    (tmp_path / "train.js").write_text("console.log('val_bpb: 1.0')\n")
+    (tmp_path / "train.R").write_text("cat('val_bpb: 1.0')\n")
+    (tmp_path / "config.yaml").write_text("epochs: 3\n")
+    return str(tmp_path)
+
+
+def test_command_with_repo_script(tmp_path):
+    """A script runner may carry flags before and after the repo script."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command_script(
+        repo,
+        Command(program="python", args=["-X", "utf8", "train.py", "-c", "config.yaml"]),
+    )
+    check_command_script(repo, Command(program="bash", args=["-x", "train.sh"]))
+    check_command_script(repo, Command(program="uv", args=["run", "train.py"]))
+    check_command_script(repo, Command(program="node", args=["train.js"]))
+    check_command_script(repo, Command(program="Rscript", args=["train.R"]))
+
+
+def test_command_inline_code(tmp_path):
+    """Inline code evocations are rejected."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="python", args=["-c", "print(1)"]))
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(
+            repo, Command(program="python", args=["-c", "print(1)", "config.yaml"])
+        )
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(
+            repo, Command(program="uv", args=["run", "python", "-c", "1"])
+        )
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(
+            repo, Command(program="node", args=["-e", "console.log(1)"])
+        )
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="ruby", args=["-e", "puts 1"]))
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="perl", args=["-e", "print 1"]))
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="julia", args=["-e", "println(1)"]))
+
+
+def test_command_outside_and_missing(tmp_path):
+    """A script outside the repo, or a missing one, is not a repo script."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="python", args=["/etc/evil.py"]))
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command_script(repo, Command(program="python", args=["missing.py"]))
+
+
+def test_command_carveout_programs(tmp_path):
+    """Non-script-runners pass unchecked: make, and operator additions."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command_script(repo, Command(program="make", args=["-j4", "train"]))
+    check_command_script(repo, Command(program="cargo", args=["run", "--release"]))
+
+
 def test_plan_goal_min_length():
     """A goal below the prose floor is rejected; one at the floor passes."""
     with pytest.raises(ValidationError):
@@ -56,10 +163,12 @@ def test_plan_rejects_non_positive_max_experiments():
 
 
 def test_plan_gpus_defaults_to_one():
+    """gpus defaults to 1."""
     assert _minimal_plan().gpus == 1
 
 
 def test_plan_rejects_non_positive_gpus():
+    """Zero gpus is rejected."""
     with pytest.raises(ValidationError):
         _minimal_plan(gpus=0)
 
