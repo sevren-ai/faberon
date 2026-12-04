@@ -12,11 +12,7 @@ from typer.testing import CliRunner
 
 import faberon
 from faberon import cli
-from faberon.api.app import (
-    GRACEFUL_SHUTDOWN_TIMEOUT,
-    create_app_local,
-    create_app_slurm,
-)
+from faberon.api.app import GRACEFUL_SHUTDOWN_TIMEOUT, create_app_local
 from faberon.ledger import NewerSchemaError, SchemaError
 from faberon.schema import EventType
 
@@ -227,49 +223,33 @@ def test_serve_prints_settings(
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
     assert (
-        "missing configuration: allowed_programs, experiment_root, host, port"
+        "missing configuration: executor, allowed_programs, experiment_root"
         in result.output
     )
 
 
-@pytest.mark.sbatch
-def test_serve_defaults_to_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """With sbatch on PATH, serve picks the Slurm executor."""
-    captured = _serve_setup(
-        tmp_path,
-        monkeypatch,
-        'api_token = "tok"\nslurm_account = "acct"\nslurm_gpus = 2\n',
-    )
+def test_serve_requires_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """No executor in the config: serve refuses instead of guessing one."""
+    _serve_setup(tmp_path, monkeypatch)
     result = runner.invoke(cli.app, ["serve"])
-    assert result.exit_code == 0
-    assert captured["args"][0].func is create_app_slurm
-    assert "executor: slurm" in result.output
+    assert result.exit_code == 2
+    assert "missing configuration: executor" in result.output
+    assert "faberon init" in result.output
 
 
-@pytest.mark.sbatch
 def test_serve_slurm_requires_token_and_account(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
     """The Slurm executor needs api_token and slurm_account in the config."""
-    _serve_setup(tmp_path, monkeypatch)
+    _serve_setup(tmp_path, monkeypatch, 'executor = "slurm"\n')
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
     assert "api_token" in result.output
     assert "slurm_account" in result.output
 
 
-@pytest.mark.no_sbatch
-def test_serve_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Without sbatch on PATH, serve picks the local executor."""
-    captured = _serve_setup(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["serve"])
-    assert result.exit_code == 0
-    assert captured["args"][0].func is create_app_local
-    assert "executor: local" in result.output
-
-
 def test_serve_executor_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The config file's executor wins over autodetection."""
+    """The executor comes from the config file."""
     captured = _serve_setup(tmp_path, monkeypatch, 'executor = "local"\n')
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 0
@@ -519,7 +499,6 @@ def test_init_requires_running_postgres(tmp_path, monkeypatch: pytest.MonkeyPatc
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "_probe_db", lambda url: "connection refused")
     monkeypatch.setattr(cli, "_is_server_up", lambda url: "connection refused")
-    # Postgres URL (default); init exits before further prompts.
     result = runner.invoke(cli.app, ["init"], input="\n")
     assert result.exit_code == 2
     assert "cannot connect to Postgres" in result.output
@@ -606,6 +585,19 @@ def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     assert calls == [True]
+
+
+def test_init_missing_required_setting(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A prompted setting the wizard never sets is caught before writing."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli, "_PROMPTED_SETTINGS", [*cli._PROMPTED_SETTINGS, "ghost_setting"]
+    )
+    # The wizard completes; the end-of-init check fires before the write.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    assert result.exit_code == 2
+    assert "init did not set ghost_setting" in result.output
+    assert not config_file.exists()
 
 
 def test_serve_fails_on_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
