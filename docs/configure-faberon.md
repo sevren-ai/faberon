@@ -6,7 +6,7 @@ Faberon keeps its settings in one config file, written by the setup wizard.
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account.  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
+The wizard generates the API token, asks for the LLM model, the program allowlist, and the experiment repo root and, on a Slurm cluster, the account.  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
 
 Re-run `faberon init` after every upgrade to keep the configuration up-to-date. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
 
@@ -26,7 +26,7 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 | `api_token` | Bearer token guarding the API. |
 | `database_url` | Postgres connection URL. |
 | `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
-| `allowed_programs` | Programs a plan's `command` may invoke. Edit the list to allow more.  |
+| `allowed_programs` | Programs a plan's `command` may invoke. The wizard asks for a comma-separated list; edit it to allow more. |
 
 
 ### Provider keys

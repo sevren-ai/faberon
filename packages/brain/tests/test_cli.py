@@ -226,7 +226,10 @@ def test_serve_prints_settings(
     )
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "missing configuration: experiment_root, host, port" in result.output
+    assert (
+        "missing configuration: allowed_programs, experiment_root, host, port"
+        in result.output
+    )
 
 
 @pytest.mark.sbatch
@@ -336,8 +339,7 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
         'export FABERON_PG_PREFIX="/x"\n'
         'export FABERON_PG_URL="postgres://landso:secret123@localhost:54329/faberon"\n'
     )
-    # Postgres URL (default from postgres.env), model, executor, repo root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["database_url"] == "postgres://landso:secret123@localhost:54329/faberon"
@@ -349,8 +351,7 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
 def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A provider without a credential prompt gets a note, not silence."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n\n")
     assert result.exit_code == 0
     assert "add the credentials needed for 'anthropic'" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -361,9 +362,8 @@ def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """init writes a complete config file and never echoes the API key."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, OpenRouter key, executor, repo root.
     result = runner.invoke(
-        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n"
+        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n\n"
     )
     assert result.exit_code == 0
     # The key is never echoed to the terminal.
@@ -400,9 +400,7 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """With sbatch present, init defaults to Slurm and asks for the account."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: slurm), account,
-    # GPUs (default), repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "slurm"
@@ -417,12 +415,34 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch, init defaults to the local executor."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: local), repo root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
     assert "slurm_account" not in data
+
+
+def test_init_programs(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The allowlist prompt parses a comma-separated answer."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    result = runner.invoke(
+        cli.app, ["init"], input="\ntest-model\nlocal\npython, uv,bash\n\n"
+    )
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["allowed_programs"] == ["python", "uv", "bash"]
+
+
+def test_init_programs_empty(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """An allowlist of only separators is rejected and the prompt retries."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    result = runner.invoke(
+        cli.app, ["init"], input="\ntest-model\nlocal\n, ,\npython\n\n"
+    )
+    assert result.exit_code == 0
+    assert "allow at least one program" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["allowed_programs"] == ["python"]
 
 
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -430,8 +450,7 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file = _init_env(tmp_path, monkeypatch)
     repos = tmp_path / "repos"
     repos.mkdir()
-    # Postgres URL (default), model, executor, experiment root.
-    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
+    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n\n{repos}\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(repos.resolve())
@@ -440,9 +459,8 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A missing directory is rejected and the prompt retries."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor, experiment root (typo, then fix).
     result = runner.invoke(
-        cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
+        cli.app, ["init"], input=f"\ntest-model\nlocal\n\n/srv/repos\n{tmp_path}\n"
     )
     assert result.exit_code == 0
     assert "does not exist" in result.output
@@ -454,8 +472,7 @@ def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The prompt accepts ~ and stores the resolved absolute path."""
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
-    # Postgres URL (default), model, executor, experiment root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n~\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(tmp_path.resolve())
@@ -467,8 +484,7 @@ def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file.write_text(
         'api_token = "keep-me"\nmodel = "test-model"\nexecutor = "local"\n'
     )
-    # Postgres URL, model, executor, repo root: all defaults kept.
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
     assert "filled in new settings: host, port" in result.output
@@ -491,8 +507,7 @@ def test_init_creates_missing_database(tmp_path, monkeypatch: pytest.MonkeyPatch
         probed["err"] = None
 
     monkeypatch.setattr(cli, "_create_db", fake_create)
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     assert calls == ["postgres:///faberon"]
     assert "creating database" in result.output
@@ -588,8 +603,7 @@ def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch
         "_ensure_schema",
         lambda url, migrate=False: calls.append(migrate) or None,
     )
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     assert calls == [True]
 

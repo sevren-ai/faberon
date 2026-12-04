@@ -25,13 +25,12 @@ from .schema import Event, ResearchPlan
 
 _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
 
-# Settings init always writes
-_INIT_DEFAULTS = {
+# Settings init writes without prompting
+_UNPROMPTED_SETTINGS = {
     "host": config.DEFAULT_HOST,
     "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
-    "allowed_programs": config.DEFAULT_ALLOWED_PROGRAMS,
 }
 
 
@@ -336,7 +335,8 @@ def init() -> None:
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
-    Generates the API token and records the model and executor settings.
+    Generates the API token and records the model, executor, and program
+    allowlist settings.
     Verifies the database schema, migrating it to this Faberon version
     when needed.
     """
@@ -463,6 +463,20 @@ def init() -> None:
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+
+    while True:
+        programs_default = ", ".join(
+            existing.get("allowed_programs") or config.DEFAULT_ALLOWED_PROGRAMS
+        )
+        programs_answer = typer.prompt(
+            "Programs a plan's command may invoke (comma-separated)",
+            default=programs_default,
+        )
+        programs = [p.strip() for p in programs_answer.split(",") if p.strip()]
+        if programs:
+            break
+        echo("allow at least one program", err=True)
+    values["allowed_programs"] = programs
 
     while True:
         root_input = typer.prompt(
