@@ -44,6 +44,11 @@ def _print_chat_install_guidance() -> None:
     raise typer.Exit(code=2)
 
 
+def _ask(label: str, **kwargs):
+    """A prefixed wizard question"""
+    return typer.prompt(f" - {label}", **kwargs)
+
+
 app = typer.Typer(
     help="Faberon: run autonomous ML research campaigns.",
     no_args_is_help=True,
@@ -215,7 +220,7 @@ def _prompt_secret(label: str, current: str) -> str:
         hint = f" [{masked}]"
 
     return (
-        typer.prompt(f"{label}{hint}", default="", show_default=False, hide_input=True)
+        _ask(f"{label}{hint}", default="", show_default=False, hide_input=True)
         or current
     )
 
@@ -356,11 +361,91 @@ def init() -> None:
         or config.DEFAULT_DB_URL
     )
     db_url = (
-        typer.prompt(
-            f"Postgres URL [{_redact(db_default)}]", default="", show_default=False
-        )
+        _ask(f"Postgres URL [{_redact(db_default)}]", default="", show_default=False)
         or db_default
     )
+
+    token = existing.get("api_token") or config.generate_token()
+    model = _ask(
+        "LLM model (for example openrouter:provider/model)",
+        default=existing.get("model"),
+    )
+    env_values: dict[str, str] = dict(existing.get("env", {}))
+    notes: list[str] = []
+    if model.startswith("openrouter:"):
+        key = _prompt_secret(
+            "OpenRouter API key", env_values.get("OPENROUTER_API_KEY", "")
+        )
+        if key:
+            env_values["OPENROUTER_API_KEY"] = key
+    elif model.startswith("openai:"):
+        base = _ask(
+            "OpenAI-compatible base URL",
+            default=env_values.get("OPENAI_BASE_URL") or "",
+        )
+        if base:
+            env_values["OPENAI_BASE_URL"] = base
+        key = _prompt_secret(
+            "OpenAI-compatible API key", env_values.get("OPENAI_API_KEY", "")
+        )
+        if key:
+            env_values["OPENAI_API_KEY"] = key
+    else:
+        provider = "model"
+        if ":" in model:
+            provider = model.split(":")[0]
+        notes.append(
+            f"note: add the credentials needed for {provider!r} "
+            "to the [env] section in the config file"
+        )
+
+    detected = "slurm" if shutil.which("sbatch") else "local"
+    executor = _ask(
+        "Executor (slurm or local)",
+        default=existing.get("executor") or detected,
+    )
+    if executor not in ("slurm", "local"):
+        echo(f"unknown executor {executor!r}: expected slurm or local", err=True)
+        raise typer.Exit(code=2)
+
+    # Write all configuration settings
+    values = {key: value for key, value in existing.items() if key != "env"}
+    values.update(
+        {
+            "api_token": token,
+            "database_url": db_url,
+            "model": model,
+            "executor": executor,
+        }
+    )
+    added = [key for key in _INIT_DEFAULTS if key not in existing]
+    for key, default in _INIT_DEFAULTS.items():
+        values[key] = existing.get(key) or default
+    if executor == "slurm":
+        values["slurm_account"] = _ask(
+            "Slurm account",
+            default=existing.get("slurm_account"),
+        )
+        values["slurm_gpus"] = _ask(
+            "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
+        )
+    else:
+        values.pop("slurm_account", None)
+        values.pop("slurm_gpus", None)
+
+    while True:
+        root_input = _ask(
+            "Experiment repo root (campaigns may only use repos under it)",
+            default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
+        )
+        root = Path(root_input).expanduser().resolve()
+        if root.is_dir():
+            break
+        echo(f"{root} does not exist; enter an existing directory")
+    values["experiment_root"] = str(root)
+
+    # With all answers in, do the work: database, then the config file.
+    echo()
     if _probe_db(db_url) is not None:
         if (up_err := _is_server_up(db_url)) is not None:
             echo(
@@ -393,89 +478,16 @@ def init() -> None:
             ),
         )
         raise typer.Exit(code=2)
-
-    token = existing.get("api_token") or config.generate_token()
-    model = typer.prompt(
-        "LLM model (for example openrouter:provider/model)",
-        default=existing.get("model"),
-    )
-    env_values: dict[str, str] = dict(existing.get("env", {}))
-    if model.startswith("openrouter:"):
-        key = _prompt_secret(
-            "OpenRouter API key", env_values.get("OPENROUTER_API_KEY", "")
-        )
-        if key:
-            env_values["OPENROUTER_API_KEY"] = key
-    elif model.startswith("openai:"):
-        base = typer.prompt(
-            "OpenAI-compatible base URL",
-            default=env_values.get("OPENAI_BASE_URL") or "",
-        )
-        if base:
-            env_values["OPENAI_BASE_URL"] = base
-        key = _prompt_secret(
-            "OpenAI-compatible API key", env_values.get("OPENAI_API_KEY", "")
-        )
-        if key:
-            env_values["OPENAI_API_KEY"] = key
-    else:
-        provider = "model"
-        if ":" in model:
-            provider = model.split(":")[0]
-        echo(
-            f"note: add the credentials needed for {provider!r} "
-            "to the [env] section in the config file"
-        )
-
-    detected = "slurm" if shutil.which("sbatch") else "local"
-    executor = typer.prompt(
-        "Executor (slurm or local)",
-        default=existing.get("executor") or detected,
-    )
-    if executor not in ("slurm", "local"):
-        echo(f"unknown executor {executor!r}: expected slurm or local", err=True)
-        raise typer.Exit(code=2)
-
-    # Write all configuration settings
-    values = {key: value for key, value in existing.items() if key != "env"}
-    values.update(
-        {
-            "api_token": token,
-            "database_url": db_url,
-            "model": model,
-            "executor": executor,
-        }
-    )
-    added = [key for key in _INIT_DEFAULTS if key not in existing]
-    for key, default in _INIT_DEFAULTS.items():
-        values[key] = existing.get(key) or default
     if existing and added:
-        echo(f"filled in new settings: {', '.join(added)}")
-    if executor == "slurm":
-        values["slurm_account"] = typer.prompt(
-            "Slurm account",
-            default=existing.get("slurm_account"),
-        )
-        values["slurm_gpus"] = typer.prompt(
-            "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
-        )
-    else:
-        values.pop("slurm_account", None)
-        values.pop("slurm_gpus", None)
-
-    while True:
-        root_input = typer.prompt(
-            "Experiment repo root (campaigns may only use repos under it)",
-            default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
-        )
-        root = Path(root_input).expanduser().resolve()
-        if root.is_dir():
-            break
-        echo(f"{root} does not exist; enter an existing directory")
-    values["experiment_root"] = str(root)
-
+        echo("filled in new settings:")
+        for key in added:
+            echo(f"  {key} = {values[key]}")
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+
+    echo()
+    for note in notes:
+        echo(note)
     echo("start the server with: faberon serve")
 
 
