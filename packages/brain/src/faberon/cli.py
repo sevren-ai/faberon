@@ -450,7 +450,9 @@ def init() -> None:
     for key, default in _INIT_DEFAULTS.items():
         values[key] = existing.get(key) or default
     if existing and added:
-        echo(f"filled in new settings: {', '.join(added)}")
+        echo("filled in new settings:")
+        for key in added:
+            echo(f"  {key} = {values[key]}")
     if executor == "slurm":
         values["slurm_account"] = typer.prompt(
             "Slurm account",

@@ -457,7 +457,9 @@ def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     result = runner.invoke(cli.app, ["init"], input="\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
-    assert "filled in new settings: host, port" in result.output
+    assert "filled in new settings:" in result.output
+    assert "  host = 127.0.0.1" in result.output
+    assert "  port = 8000" in result.output
     assert "updating existing config" in result.output
     data = tomllib.loads(config_file.read_text())
     assert data["api_token"] == "keep-me"
