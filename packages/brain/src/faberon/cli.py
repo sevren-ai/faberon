@@ -364,6 +364,38 @@ def init() -> None:
         _ask(f"Postgres URL [{_redact(db_default)}]", default="", show_default=False)
         or db_default
     )
+    if _probe_db(db_url) is not None:
+        if (up_err := _is_server_up(db_url)) is not None:
+            echo(
+                f"cannot connect to Postgres at {_redact(db_url)}: {up_err}",
+                err=True,
+            )
+            echo(
+                "start Postgres first (install guide, step A1 or B1); if it is "
+                "already running, check the URL's credentials "
+                "(docs/troubleshooting.md)",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        echo(f"creating database for {_redact(db_url)}")
+        _create_db(db_url, pg_env)
+        if (err := _probe_db(db_url)) is not None:
+            echo(
+                f"could not create the database ({err}); create it with createdb, "
+                "then re-run `faberon init`",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+    if (err := _ensure_schema(db_url, migrate=True)) is not None:
+        _print_schema_failure(
+            err,
+            repair_hint=(
+                "there is no migration path for this database: recreate it "
+                "(scripts/db/drop-faberon-db.sh, then re-run `faberon init`); "
+                "the existing campaign and ledger data will be discarded"
+            ),
+        )
+        raise typer.Exit(code=2)
 
     token = existing.get("api_token") or config.generate_token()
     model = _ask(
@@ -444,40 +476,6 @@ def init() -> None:
         echo(f"{root} does not exist; enter an existing directory")
     values["experiment_root"] = str(root)
 
-    # With all answers in, do the work: database, then the config file.
-    echo()
-    if _probe_db(db_url) is not None:
-        if (up_err := _is_server_up(db_url)) is not None:
-            echo(
-                f"cannot connect to Postgres at {_redact(db_url)}: {up_err}",
-                err=True,
-            )
-            echo(
-                "start Postgres first (install guide, step A1 or B1); if it is "
-                "already running, check the URL's credentials "
-                "(docs/troubleshooting.md)",
-                err=True,
-            )
-            raise typer.Exit(code=2)
-        echo(f"creating database for {_redact(db_url)}")
-        _create_db(db_url, pg_env)
-        if (err := _probe_db(db_url)) is not None:
-            echo(
-                f"could not create the database ({err}); create it with createdb, "
-                "then re-run `faberon init`",
-                err=True,
-            )
-            raise typer.Exit(code=2)
-    if (err := _ensure_schema(db_url, migrate=True)) is not None:
-        _print_schema_failure(
-            err,
-            repair_hint=(
-                "there is no migration path for this database: recreate it "
-                "(scripts/db/drop-faberon-db.sh, then re-run `faberon init`); "
-                "the existing campaign and ledger data will be discarded"
-            ),
-        )
-        raise typer.Exit(code=2)
     if existing and added:
         echo("filled in new settings:")
         for key in added:
