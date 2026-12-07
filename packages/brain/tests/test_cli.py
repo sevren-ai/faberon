@@ -479,6 +479,10 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     from faberon import image as image_mod
 
     config_file = _init_env(tmp_path, monkeypatch)
+    # Isolate from the machine's real default image so the offer fires.
+    monkeypatch.setattr(
+        cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "missing.sqsh")
+    )
 
     def no_build(*args):
         raise image_mod.ImageBuildError("no builder in the test")
