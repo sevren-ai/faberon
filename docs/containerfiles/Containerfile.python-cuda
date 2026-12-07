@@ -11,7 +11,7 @@
 #
 # glibc, not musl: the NVIDIA hook mounts host binaries such as
 # nvidia-smi into the container, and they need the glibc loader.
-FROM nvidia/cuda:12.4.1-devel-ubuntu24.04
+FROM nvidia/cuda:13.0.2-devel-ubuntu24.04
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
