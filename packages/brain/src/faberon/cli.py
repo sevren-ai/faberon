@@ -476,6 +476,8 @@ def init() -> None:
         echo(f"{root} does not exist; enter an existing directory")
     values["experiment_root"] = str(root)
 
+    # With all answers in, write the config file.
+    echo()
     if existing and added:
         echo("filled in new settings:")
         for key in added:
