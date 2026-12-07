@@ -21,6 +21,7 @@ from typer import Argument, FileText, Option, echo
 
 from . import __version__, config
 from . import image as image_mod
+from .ledger import SCHEMA_VERSION, NewerSchemaError, SchemaError, ensure_schema
 from .schema import Event, ResearchPlan
 
 _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
@@ -146,7 +147,7 @@ def serve(
         raise typer.Exit(code=2)
     if name is None:
         name = "slurm" if shutil.which("sbatch") else "local"
-    required = ["database_url", "model", *_INIT_DEFAULTS]
+    required = ["database_url", "model", "experiment_root", *_INIT_DEFAULTS]
     if name == "slurm":
         required += ["api_token", "slurm_account", "slurm_gpus"]
     missing = [key for key in required if not settings.get(key)]
@@ -170,6 +171,11 @@ def serve(
             "node, Postgres only runs on the node where you started it "
             "(docs/troubleshooting.md)",
             err=True,
+        )
+        raise typer.Exit(code=2)
+    if err := _ensure_schema(db_url, migrate=False):
+        _print_schema_failure(
+            err, repair_hint="run `faberon init` to inspect and repair the database"
         )
         raise typer.Exit(code=2)
     echo(f"executor: {name}")
@@ -282,12 +288,67 @@ def _create_db(db_url: str, pg_env: dict[str, str]) -> None:
         echo("is Postgres running? Ensure it is, then re-run `faberon init`", err=True)
 
 
+def _ensure_schema(db_url: str, *, migrate: bool) -> SchemaError | psycopg.Error | None:
+    """Verify the database schema, creating or migrating it when asked.
+
+    Creates the tables on an empty database. When migrate is True, upgrades
+    an outdated schema step by step, keeping the data. Returns the error
+    when the database could not be verified or migrated, None when it has
+    the correct schema after this call.
+    """
+    try:
+        with psycopg.connect(db_url, autocommit=True) as conn:
+            migrated_from = ensure_schema(conn, migrate=migrate)
+    except (SchemaError, psycopg.Error) as exc:
+        return exc
+    if migrated_from is not None:
+        echo(
+            f"migrated the database schema from version {migrated_from} "
+            f"to {SCHEMA_VERSION}"
+        )
+    return None
+
+
+def _print_schema_failure(
+    err: SchemaError | psycopg.Error, *, repair_hint: str
+) -> None:
+    """Explain a schema verification failure and how to recover from it.
+
+    repair_hint covers a genuine schema mismatch. A database written by a
+    newer Faberon and an operational database error get their own advice.
+    """
+    if isinstance(err, SchemaError):
+        echo(
+            f"the database schema does not match this Faberon version: {err}",
+            err=True,
+        )
+        if isinstance(err, NewerSchemaError):
+            echo(
+                "the database was written by a newer Faberon: upgrade Faberon "
+                "(docs/troubleshooting.md); recreating the database would "
+                "discard intact data",
+                err=True,
+            )
+        else:
+            echo(repair_hint, err=True)
+    else:
+        message = " ".join(str(err).split())
+        echo(f"could not verify the database schema: {message}", err=True)
+        echo(
+            "the database keeps its data: fix the database problem above, "
+            "then retry (docs/troubleshooting.md)",
+            err=True,
+        )
+
+
 @app.command("init")
 def init() -> None:
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
     Generates the API token and records the model and executor settings.
+    Verifies the database schema, migrating it to this Faberon version
+    when needed.
     """
     path = config.config_path()
     try:
@@ -333,6 +394,16 @@ def init() -> None:
                 err=True,
             )
             raise typer.Exit(code=2)
+    if (err := _ensure_schema(db_url, migrate=True)) is not None:
+        _print_schema_failure(
+            err,
+            repair_hint=(
+                "there is no migration path for this database: recreate it "
+                "(scripts/db/drop-faberon-db.sh, then re-run `faberon init`); "
+                "the existing campaign and ledger data will be discarded"
+            ),
+        )
+        raise typer.Exit(code=2)
 
     token = existing.get("api_token") or config.generate_token()
     model = typer.prompt(
@@ -402,6 +473,17 @@ def init() -> None:
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+
+    while True:
+        root_input = typer.prompt(
+            "Experiment repo root (campaigns may only use repos under it)",
+            default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
+        )
+        root = Path(root_input).expanduser().resolve()
+        if root.is_dir():
+            break
+        echo(f"{root} does not exist; enter an existing directory")
+    values["experiment_root"] = str(root)
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")

@@ -43,7 +43,7 @@ The two packages version independently; the design makes them independently repl
 - **Faberon Chat** (`packages/chat/`): tag `chat-vX.Y.Z`, first release `chat-v0.1.0`. Prefixed so chat tags never collide with brain tags.
 
 Steps to cut a release:
-- Bump the versions on a feature branch (`packages/brain/pyproject.toml`,  `packages/brain/src/faberon/__init__.py`, `packages/brain/uv.lock`, `packages/chat/package.json`)
+- Bump the versions on a feature branch (`packages/brain/pyproject.toml`,  `packages/brain/src/faberon/__init__.py`, `packages/brain/uv.lock`, `packages/chat/package.json`, `packages/chat/package-lock.json` with `npm install --package-lock-only`)
 - Update the reference to the runbook in the readme to a new one (if any)
 - Archive the design doc (if any)
 - Merge the feature branch into `main`
@@ -174,6 +174,17 @@ Placement rules:
 - Client-facing shapes live in `schema/`; workflow-internal shapes live in `workflow/models.py`.
 - Group a model with its siblings, not inside the module that happens to produce it.
 
+## Database schema changes
+
+The brain's Postgres schema is versioned (`packages/brain/src/faberon/ledger/ledger.py`). A `schema_version` table stamps the database. `faberon init` migrates an outdated database step by step, keeping its data. `faberon serve` only verifies the stamp and refuses an unexpected version.
+
+Every schema change ships its migration in the same PR:
+
+- Bump `SCHEMA_VERSION` by one.
+- Add the step to `_MIGRATIONS`: `_MIGRATIONS[n]` holds the statements that take a database from version `n` to `n + 1`. The key is the version it migrates from, so `{1: [...]}` contains the migration from version 1 to 2. The steps run in one transaction, so a failed step leaves the database untouched.
+- Migrations keep the data. Use `ALTER`, never drop and recreate. Adding a `NOT NULL` column to a populated table needs a default or a backfill in the same step.
+- Add a migration test in `tests/test_ledger/`: stamp the old version, migrate, and assert the new code works against the result with its data intact.
+- Call the schema change out in the release's design doc.
 
 ## GitHub Actions
 

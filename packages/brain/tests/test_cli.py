@@ -5,6 +5,7 @@ import tomllib
 import uuid
 
 import httpx2
+import psycopg
 import pytest
 import uvicorn
 from typer.testing import CliRunner
@@ -16,6 +17,7 @@ from faberon.api.app import (
     create_app_local,
     create_app_slurm,
 )
+from faberon.ledger import NewerSchemaError, SchemaError
 from faberon.schema import EventType
 
 runner = CliRunner()
@@ -151,6 +153,7 @@ _SERVE_CONFIG = (
     "port = 8000\n"
     "proposer_timeout = 600\n"
     'state_dir = "/tmp/faberon-test-state"\n'
+    'experiment_root = "/tmp"\n'
 )
 
 # Executor-agnostic serve behavior runs against both executors.
@@ -176,8 +179,9 @@ def _serve_setup(
         text += f'container_image = "{image}"\n'
     config_file.write_text(text)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
-    # Serve preflights the DB; stub the probe, there is no live Postgres here.
+    # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
+    monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
     captured = {}
     monkeypatch.setattr(
         uvicorn, "run", lambda *a, **kw: captured.update({"args": a, "kwargs": kw})
@@ -230,7 +234,7 @@ def test_serve_prints_settings(
     )
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "missing configuration: host, port" in result.output
+    assert "missing configuration: experiment_root, host, port" in result.output
 
 
 @pytest.mark.sbatch
@@ -413,6 +417,7 @@ def _init_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     monkeypatch.setattr(cli, "_POSTGRES_ENV_PATH", tmp_path / "postgres.env")
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
+    monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
     return config_file
 
 
@@ -425,8 +430,8 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
         'export FABERON_PG_PREFIX="/x"\n'
         'export FABERON_PG_URL="postgres://someuser:secret123@localhost:13579/faberon"\n'
     )
-    # Postgres URL (default from postgres.env), model, executor.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n")
+    # Postgres URL (default from postgres.env), model, executor, repo root.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert (
@@ -440,8 +445,8 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
 def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A provider without a credential prompt gets a note, not silence."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor.
-    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n")
+    # Postgres URL (default), model, executor, repo root (default).
+    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n")
     assert result.exit_code == 0
     assert "add the credentials needed for 'anthropic'" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -452,9 +457,9 @@ def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """init writes a complete config file and never echoes the API key."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, OpenRouter key, executor.
+    # Postgres URL (default), model, OpenRouter key, executor, repo root.
     result = runner.invoke(
-        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n"
+        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n"
     )
     assert result.exit_code == 0
     # The key is never echoed to the terminal.
@@ -470,6 +475,7 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["port"] == 8000
     assert data["proposer_timeout"] == 600.0
     assert data["state_dir"].endswith(".local/share/faberon")
+    assert data["experiment_root"] == cli.config.DEFAULT_EXP_ROOT
     assert "faberon serve" in result.output
 
 
@@ -488,8 +494,8 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
         raise image_mod.ImageBuildError("no builder in the test")
 
     monkeypatch.setattr(image_mod, "build_image", no_build)
-    # Postgres URL (default), model, executor (default: slurm), account, GPUs
-    # (default), image build offer (default: yes, and it fails harmlessly here).
+    # Postgres URL (default), model, executor (default: slurm), account,
+    # GPUs (default), repo root (default).
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
@@ -530,12 +536,48 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
 def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch, init defaults to the local executor."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: local).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n")
+    # Postgres URL (default), model, executor (default: local), repo root.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
     assert "slurm_account" not in data
+
+
+def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The experiment root prompt takes a custom path, for repos outside home."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    repos = tmp_path / "repos"
+    repos.mkdir()
+    # Postgres URL (default), model, executor, experiment root.
+    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == str(repos.resolve())
+
+
+def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A missing directory is rejected and the prompt retries."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    # Postgres URL (default), model, executor, experiment root (typo, then fix).
+    result = runner.invoke(
+        cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
+    )
+    assert result.exit_code == 0
+    assert "does not exist" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == str(tmp_path.resolve())
+
+
+def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The prompt accepts ~ and stores the resolved absolute path."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    # Postgres URL (default), model, executor, experiment root.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["experiment_root"] == str(tmp_path.resolve())
 
 
 def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -544,8 +586,8 @@ def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file.write_text(
         'api_token = "keep-me"\nmodel = "test-model"\nexecutor = "local"\n'
     )
-    # Postgres URL, model, executor: all defaults kept.
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n")
+    # Postgres URL, model, executor, repo root: all defaults kept.
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
     assert "filled in new settings: host, port" in result.output
@@ -568,8 +610,8 @@ def test_init_creates_missing_database(tmp_path, monkeypatch: pytest.MonkeyPatch
         probed["err"] = None
 
     monkeypatch.setattr(cli, "_create_db", fake_create)
-    # Postgres URL (default), model, executor.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n")
+    # Postgres URL (default), model, executor, repo root (default).
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 0
     assert calls == ["postgres:///faberon"]
     assert "creating database" in result.output
@@ -599,6 +641,119 @@ def test_init_fails_when_createdb_fails(tmp_path, monkeypatch: pytest.MonkeyPatc
     assert result.exit_code == 2
     assert "could not create the database" in result.output
     assert not config_file.exists()
+
+
+def test_init_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database with no migration path: init fails before writing anything."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: SchemaError(
+            "the database is out-dated and does not have schema versioning "
+            "& migration options"
+        ),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "out-dated" in result.output
+    assert "no migration path" in result.output
+    assert not config_file.exists()
+
+
+def test_init_schema_newer(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database from a newer Faberon: init advises upgrading, not recreating."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: NewerSchemaError(
+            "the database is at schema version 99, this Faberon expects 1"
+        ),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "newer Faberon" in result.output
+    assert "no migration path" not in result.output
+    assert "discarded" not in result.output
+    assert not config_file.exists()
+
+
+def test_init_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A database error during the schema check is not a schema mismatch."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: psycopg.OperationalError("connection reset"),
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n")
+    assert result.exit_code == 2
+    assert "could not verify the database schema" in result.output
+    assert "connection reset" in result.output
+    assert "schema does not match" not in result.output
+    assert "discarded" not in result.output
+    assert not config_file.exists()
+
+
+def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """init lets the schema check migrate, so upgrades keep their data."""
+    _init_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: calls.append(migrate) or None,
+    )
+    # Postgres URL (default), model, executor, repo root (default).
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    assert result.exit_code == 0
+    assert calls == [True]
+
+
+def test_serve_fails_on_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve refuses to start against a mismatched schema and points at init."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: SchemaError("the database is at schema version 0"),
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "the database schema does not match this Faberon version" in result.output
+    assert "faberon init" in result.output
+
+
+def test_serve_schema_operational_error(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve reports a database error as such, not as a schema mismatch."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: psycopg.OperationalError("connection reset"),
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "could not verify the database schema" in result.output
+    assert "schema does not match" not in result.output
+    assert "faberon init" not in result.output
+
+
+def test_serve_never_migrates(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve only verifies the schema; init is the one that migrates."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_ensure_schema",
+        lambda url, migrate=False: calls.append(migrate) or None,
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 0
+    assert calls == [False]
 
 
 def test_list(api_client):

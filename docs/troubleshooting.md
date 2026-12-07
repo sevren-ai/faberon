@@ -2,6 +2,10 @@
 
 Procedures for when a running Faberon misbehaves.
 
+## Campaign creation fails: `repo_path is outside experiment_root`
+
+Campaigns are confined to experiment repos under `experiment_root`, a config setting prompted by `faberon init` that defaults to your home directory. Either move the repo under that root, or widen the root to the parent of your experiment repos (edit the config file or re-run `faberon init`). Then create the campaign again.
+
 ## `faberon init` cannot connect, but Postgres is running
 
 On a no-sudo (login node) install, `FABERON_PG_URL` in `~/.config/faberon/postgres.env` may be missing the database password. 
@@ -14,6 +18,19 @@ bash install-postgres-no-sudo.sh      # re-run: repairs FABERON_PG_URL
 ```
 
 Then re-run `faberon init`.
+
+## `faberon init` reports a schema mismatch
+
+The database was created by a different Faberon version and no migration path covers it. `faberon init` migrates older databases step by step when a path exists, but this error means there is no such migration path found. You'll have to backup your old data, then recreate the database. Note that existing campaign and ledger data will be lost if you don't manually backup!
+
+```bash
+bash scripts/db/drop-faberon-db.sh
+faberon init
+```
+
+## Faberon reports the database is newer than this Faberon
+
+You are running a Faberon older than the one that last wrote to the database, typically after a downgrade. The data is intact and the newer Faberon can read it. (Re)install that newer version (see "Upgrading Faberon" below). Do not recreate the database.
 
 ## Postgres broken after logout on a login node
 

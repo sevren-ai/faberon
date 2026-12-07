@@ -94,6 +94,7 @@ def pytest_configure() -> None:
     }
     for key, default in completing.items():
         values[key] = real.get(key) or default
+    values["experiment_root"] = tempfile.gettempdir()
     path = Path(tempfile.mkdtemp(prefix="faberon-test-")) / "config.toml"
     config.write(path, values, dict(real.get("env", {})))
     os.environ["FABERON_CONFIG"] = str(path)

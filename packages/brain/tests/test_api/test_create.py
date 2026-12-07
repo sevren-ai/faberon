@@ -113,6 +113,22 @@ def test_absolute_target(api: ApiFixture):
     assert "relative path" in response.json()["detail"]
 
 
+def test_repo_outside_root(api: ApiFixture):
+    """A repo_path outside experiment_root is rejected with guidance."""
+    body = _create_body(str(uuid.uuid4()), "/etc")
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "experiment_root" in response.json()["detail"]
+
+
+def test_repo_traversal_outside_root(api: ApiFixture):
+    """A repo_path that climbs out of experiment_root with .. is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path + "/../../../../..")
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "experiment_root" in response.json()["detail"]
+
+
 def test_binary_target(api: ApiFixture):
     """A target file that is not text is rejected at creation."""
     (Path(api.repo_path) / "model.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
