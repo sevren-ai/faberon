@@ -159,6 +159,29 @@ def _enroot(args: list[str], env: dict[str, str]) -> None:
         raise ImageBuildError(f"enroot {args[0]} failed:\n{detail}")
 
 
+def _import_sqsh(uri: str, out: Path, env: dict[str, str]) -> None:
+    """enroot import plus an artifact check: enroot can print [ERROR] and
+    still exit 0, so a missing or empty squashfs must fail here, not at the
+    mount three steps later."""
+    _enroot(["import", "-o", str(out), uri], env)
+    if not out.is_file() or out.stat().st_size == 0:
+        raise ImageBuildError(
+            f"enroot import produced no image at {out} for {uri} (see its output above)"
+        )
+
+
+def _create_rootfs(name: str, sqsh: Path, env: dict[str, str]) -> Path:
+    """enroot create plus an extraction check; returns the rootfs directory."""
+    _enroot(["create", "-n", name, str(sqsh)], env)
+    rootfs = _enroot_data_path() / name
+    if not rootfs.is_dir():
+        raise ImageBuildError(
+            f"enroot create extracted nothing for {name} from {sqsh} "
+            "(see its output above)"
+        )
+    return rootfs
+
+
 def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> None:
     """Build with the enroot cycle: import, writable container, RUN, export.
 
@@ -179,19 +202,17 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
     # is reserved, the placeholder is not needed.
     Path(tmp).unlink()
     try:
-        _enroot(["import", "-o", str(work / "base.sqsh"), _as_uri(from_image)], env)
-        _enroot(["create", "-n", build_name, str(work / "base.sqsh")], env)
+        base = work / "base.sqsh"
+        _import_sqsh(_as_uri(from_image), base, env)
+        _create_rootfs(build_name, base, env)
         for run in runs:
             _enroot(["start", "--root", "-w", build_name, "sh", "-c", run], env)
         for index, (src_image, src, dst) in enumerate(copies):
             src_name = f"{build_name}-src-{index}"
             src_names.append(src_name)
-            _enroot(
-                ["import", "-o", str(work / f"src-{index}.sqsh"), _as_uri(src_image)],
-                env,
-            )
-            _enroot(["create", "-n", src_name, str(work / f"src-{index}.sqsh")], env)
-            src_root = _enroot_data_path() / src_name
+            src_sqsh = work / f"src-{index}.sqsh"
+            _import_sqsh(_as_uri(src_image), src_sqsh, env)
+            src_root = _create_rootfs(src_name, src_sqsh, env)
             parent = str(Path(dst).parent)
             copy = (
                 f"mkdir -p {shlex.quote(parent)} && "

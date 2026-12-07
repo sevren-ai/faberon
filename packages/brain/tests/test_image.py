@@ -25,11 +25,17 @@ _REFERENCE = (
     "\n"
     "RUN apt-get update && apt-get install -y --no-install-recommends \\\n"
     "        ca-certificates \\\n"
+    "        curl \\\n"
     "        python3 \\\n"
     "        python3-venv \\\n"
     "    && rm -rf /var/lib/apt/lists/*\n"
     "\n"
-    "COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv\n"
+    "RUN curl -LsSf https://astral.sh/uv/install.sh | sh \\\n"
+    "    && cp /root/.local/bin/uv /usr/local/bin/uv\n"
+)
+
+_WITH_COPY = (
+    "FROM ubuntu:24.04\nCOPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv\n"
 )
 
 
@@ -40,14 +46,17 @@ def _containerfile(tmp_path, body: str = _REFERENCE) -> Path:
 
 
 def test_parse_reference_containerfile(tmp_path):
-    """FROM, RUN (with continuations), and COPY --from all parse."""
+    """FROM and both RUN lines (with continuations) parse; the reference
+    image installs uv from the installer, no COPY --from."""
     from_image, runs, copies = _parse_containerfile(_containerfile(tmp_path))
     assert from_image == "ubuntu:24.04"
     assert runs == [
         "apt-get update && apt-get install -y --no-install-recommends "
-        "ca-certificates python3 python3-venv && rm -rf /var/lib/apt/lists/*"
+        "ca-certificates curl python3 python3-venv && rm -rf /var/lib/apt/lists/*",
+        "curl -LsSf https://astral.sh/uv/install.sh | sh "
+        "&& cp /root/.local/bin/uv /usr/local/bin/uv",
     ]
-    assert copies == [("ghcr.io/astral-sh/uv:latest", "/uv", "/usr/local/bin/uv")]
+    assert copies == []
 
 
 def test_parse_rejects_unsupported(tmp_path):
@@ -80,15 +89,31 @@ def test_as_uri():
 
 
 class _Recorder:
-    """A subprocess.run stand-in that records argv and returns success."""
+    """A subprocess.run stand-in: records argv and fakes enroot's artifacts
+    (the import's squashfs, the create's extracted rootfs)."""
 
-    def __init__(self, fail_on: str | None = None):
+    def __init__(
+        self,
+        data_path: Path,
+        fail_on: str | None = None,
+        create_artifacts: bool = True,
+    ):
         self.argv: list[list[str]] = []
         self.fail_on = fail_on
+        self.create_artifacts = create_artifacts
+        self.data_path = data_path
 
     def __call__(self, args, **kwargs):
         self.argv.append(list(args))
         rc = 1 if self.fail_on is not None and self.fail_on in args else 0
+        if rc == 0 and self.create_artifacts and args[0] == "enroot":
+            if args[1] == "import":
+                out = Path(args[args.index("-o") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text("sqsh")
+            elif args[1] == "create":
+                name = args[args.index("-n") + 1]
+                (self.data_path / name).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(args, rc, "", "boom" if rc else "")
 
 
@@ -98,10 +123,11 @@ def _enroot_paths(recorder: _Recorder) -> list[str]:
 
 
 def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The cycle: import base, create, RUN steps, COPY sources, export, cleanup."""
-    recorder = _Recorder()
+    """The reference cycle: import base, create, two RUN steps, export, cleanup."""
+    data_path = tmp_path / "enroot-data"
+    recorder = _Recorder(data_path)
     monkeypatch.setattr(subprocess, "run", recorder)
-    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(data_path))
     replaced: list[tuple[str, str]] = []
     monkeypatch.setattr("os.replace", lambda src, dst: replaced.append((src, dst)))
     output = tmp_path / "out" / "faberon.sqsh"
@@ -109,35 +135,87 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     _enroot_build(_containerfile(tmp_path), output, {})
 
     subcommands = _enroot_paths(recorder)
-    assert subcommands[:3] == ["import", "create", "start"]
-    assert subcommands[3:6] == ["import", "create", "start"]
-    assert subcommands[6] == "export"
-    assert subcommands[7:] == ["remove", "remove"]
+    assert subcommands == ["import", "create", "start", "start", "export", "remove"]
 
-    # The RUN step executes the joined apt-get line as root, writable.
-    run_call = next(a for a in recorder.argv if a[1] == "start" and "sh" in a)
-    assert "--root" in run_call and "-w" in run_call
-    assert "apt-get update" in run_call[-1]
-
-    # The COPY step mounts the source rootfs read-only and copies the file.
-    copy_call = [a for a in recorder.argv if a[1] == "start" and "sh" in a][-1]
-    mount = copy_call[copy_call.index("-m") + 1]
-    assert mount.endswith(":/mnt:ro")
-    assert str(tmp_path / "enroot-data") in mount
-    assert "cp -f /mnt/uv /usr/local/bin/uv" in copy_call[-1]
+    starts = [a for a in recorder.argv if a[1] == "start"]
+    assert all("--root" in a and "-w" in a for a in starts)
+    assert "apt-get update" in starts[0][-1]
+    assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in starts[1][-1]
+    assert "cp /root/.local/bin/uv /usr/local/bin/uv" in starts[1][-1]
 
     # The export renames atomically onto the output path.
     assert len(replaced) == 1
     assert str(replaced[0][1]) == str(output)
-    # The temp export is gone, and the build containers were force-removed.
+    # The temp export is gone, and the build container was force-removed.
     assert list(output.parent.glob("*.tmp")) == []
     removes = [a for a in recorder.argv if a[1] == "remove"]
     assert all("-f" in a for a in removes)
 
 
+def test_enroot_build_copy_from(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """COPY --from imports the source image and copies the file via an ro mount."""
+    data_path = tmp_path / "enroot-data"
+    recorder = _Recorder(data_path)
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(data_path))
+    monkeypatch.setattr("os.replace", lambda src, dst: None)
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    _enroot_build(_containerfile(tmp_path, _WITH_COPY), output, {})
+
+    subcommands = _enroot_paths(recorder)
+    assert subcommands == [
+        "import",
+        "create",
+        "import",
+        "create",
+        "start",
+        "export",
+        "remove",
+        "remove",
+    ]
+    copy_call = next(a for a in recorder.argv if a[1] == "start")
+    mount = copy_call[copy_call.index("-m") + 1]
+    assert mount.endswith(":/mnt:ro")
+    assert str(data_path) in mount
+    assert "cp -f /mnt/uv /usr/local/bin/uv" in copy_call[-1]
+
+
+def test_enroot_import_must_produce_a_file(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """enroot can print [ERROR] and exit 0: a missing artifact fails here."""
+    recorder = _Recorder(tmp_path / "enroot-data", create_artifacts=False)
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    with pytest.raises(ImageBuildError, match="produced no image"):
+        _enroot_build(_containerfile(tmp_path), output, {})
+    assert not output.exists()
+
+
+def test_enroot_create_must_extract(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A create that extracts nothing fails before any mount happens."""
+    recorder = _Recorder(tmp_path / "enroot-data")
+    real_call = recorder.__call__
+
+    def no_extract(args, **kwargs):
+        # The import writes its sqsh; the create extracts nothing.
+        if args[0] == "enroot" and args[1] == "create":
+            recorder.argv.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_call(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", no_extract)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    with pytest.raises(ImageBuildError, match="extracted nothing"):
+        _enroot_build(_containerfile(tmp_path), output, {})
+
+
 def test_enroot_build_failure_cleans_up(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A failed step raises and still removes build containers and temp files."""
-    recorder = _Recorder(fail_on="import")
+    recorder = _Recorder(tmp_path / "enroot-data", fail_on="import")
     monkeypatch.setattr(subprocess, "run", recorder)
     monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
     output = tmp_path / "out" / "faberon.sqsh"

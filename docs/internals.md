@@ -66,4 +66,5 @@ Read the job log first: `{repo}/.faberon/scratch/<key>/<key>-<jobid>.out` (host-
 | `pyxis: couldn't start container` | image path or a mount source missing on the compute node; put the sqsh and mounts on the shared filesystem, readable |
 | `cat: .../<user>-groups: No such file or directory` | cosmetic site-hook noise; ignore |
 | `nvidia-smi: No such file or directory` in the container | musl-based image (Alpine); the NVIDIA hook needs glibc, rebuild from `ubuntu:24.04` |
+| `Invalid argument: ghcr.io/...` from `enroot import` | enroot's `docker://` rejects non-Hub registry refs on the reference cluster; install the tool with its own installer (the curl route, as in `docs/Containerfile`) or build with docker/podman |
 | job `CANCELLED` after ~2 s, no log | task-setup environment problem (the `--export=ALL,var=val` sbatch form kills batch jobs on the reference cluster); Faberon uses `--container-env` plus a subprocess-env value instead |
