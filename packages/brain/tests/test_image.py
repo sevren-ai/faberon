@@ -122,9 +122,9 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     # The COPY step mounts the source rootfs read-only and copies the file.
     copy_call = [a for a in recorder.argv if a[1] == "start" and "sh" in a][-1]
     mount = copy_call[copy_call.index("-m") + 1]
-    assert mount.endswith(":/mnt/src:ro")
+    assert mount.endswith(":/mnt:ro")
     assert str(tmp_path / "enroot-data") in mount
-    assert "cp -f /mnt/src/uv /usr/local/bin/uv" in copy_call[-1]
+    assert "cp -f /mnt/uv /usr/local/bin/uv" in copy_call[-1]
 
     # The export renames atomically onto the output path.
     assert len(replaced) == 1

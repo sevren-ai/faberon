@@ -195,7 +195,7 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
             parent = str(Path(dst).parent)
             copy = (
                 f"mkdir -p {shlex.quote(parent)} && "
-                f"cp -f {shlex.quote('/mnt/src' + src)} {shlex.quote(dst)}"
+                f"cp -f {shlex.quote('/mnt' + src)} {shlex.quote(dst)}"
             )
             _enroot(
                 [
@@ -203,7 +203,7 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
                     "--root",
                     "-w",
                     "-m",
-                    f"{src_root}:/mnt/src:ro",
+                    f"{src_root}:/mnt:ro",
                     build_name,
                     "sh",
                     "-c",
