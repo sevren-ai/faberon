@@ -45,9 +45,17 @@ def _builder() -> tuple[list[str], str, dict[str, str]] | None:
 
 
 def _no_builder_message(output: Path) -> str:
+    rootless = ""
+    if shutil.which("dockerd-rootless.sh"):
+        rootless = (
+            "a rootless Docker daemon may work here: start it with "
+            "`dockerd-rootless.sh &`, then re-run this command\n"
+            "or, "
+        )
     return (
         "no image builder found on this machine: docker has no running daemon "
         "and podman is not installed\n"
+        f"{rootless}"
         "build on a machine that has one, copy the archive over, and import it:\n"
         "  there: podman build -t faberon-image:local -f docs/Containerfile docs/\n"
         "         podman save -o faberon-image.tar faberon-image:local\n"
