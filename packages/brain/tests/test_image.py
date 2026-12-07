@@ -18,6 +18,7 @@ from faberon.image import (
     _no_builder_message,
     _parse_containerfile,
     build_image,
+    default_containerfile,
 )
 
 _REFERENCE = (
@@ -77,6 +78,15 @@ def test_parse_rejects_missing_from(tmp_path):
     path = _containerfile(tmp_path, "RUN true\n")
     with pytest.raises(ImageBuildError, match="no FROM line"):
         _parse_containerfile(path)
+
+
+def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
+    """The reference Containerfile is found via the repo root, not the cwd."""
+    monkeypatch.chdir(tmp_path)
+    path = default_containerfile()
+    assert path.name == "Containerfile.python"
+    assert path.parent.name == "containerfiles"
+    assert path.is_file()
 
 
 def test_as_uri():

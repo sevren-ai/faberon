@@ -1,9 +1,11 @@
 """Build and register the Slurm job image.
 
-The image is built once per deployment from docs/Containerfile, then
-converted with enroot into the squashfs the cluster mounts. Jobs run with
-no network, so the toolchain belongs to the Containerfile, not to install
-steps at job runtime. Builders, in the order they are tried: docker with a
+The image is built once per deployment from a Containerfile under
+docs/containerfiles/ (the lighter Containerfile.python by default;
+Containerfile.python-cuda adds the CUDA toolkit), then converted with
+enroot into the squashfs the cluster mounts. Jobs run with no network, so
+the toolchain belongs to the Containerfile, not to install steps at job
+runtime. Builders, in the order they are tried: docker with a
 running daemon, rootless docker on the session socket, podman, and the
 enroot cycle (create/start/export, user-space, no daemon at all).
 """
@@ -23,6 +25,16 @@ _IMAGE_TAG = "faberon-image:local"
 
 class ImageBuildError(RuntimeError):
     """The build could not run here; the message carries the manual route."""
+
+
+def default_containerfile() -> Path:
+    """The lighter reference Containerfile"""
+    return (
+        Path(__file__).resolve().parents[4]
+        / "docs"
+        / "containerfiles"
+        / "Containerfile.python"
+    )
 
 
 def _builder() -> tuple[list[str], str, dict[str, str]] | None:
@@ -71,7 +83,8 @@ def _no_builder_message(output: Path) -> str:
         "and podman is not installed\n"
         f"{hint}"
         "build on a machine that has one, copy the archive over, and import it:\n"
-        "  there: podman build -t faberon-image:local -f docs/Containerfile docs/\n"
+        "  there: podman build -t faberon-image:local \\\n"
+        "           -f docs/containerfiles/Containerfile.python docs/ && \\\n"
         "         podman save -o faberon-image.tar faberon-image:local\n"
         f"  here:  enroot import -o {output} docker-archive://faberon-image.tar"
     )

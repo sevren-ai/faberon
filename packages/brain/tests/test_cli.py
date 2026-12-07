@@ -293,7 +293,7 @@ def test_image_build_missing_containerfile(tmp_path, monkeypatch: pytest.MonkeyP
         cli.app, ["image", "build", "--containerfile", str(tmp_path / "missing")]
     )
     assert result.exit_code == 2
-    assert "run from the repo checkout" in result.output
+    assert "pass --containerfile" in result.output
 
 
 def test_image_build_no_builder(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -495,6 +495,8 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
     assert "env" not in data
+    assert "lighter Python" in result.output
+    assert "Containerfile.python-cuda" in result.output
 
 
 @pytest.mark.sbatch
@@ -514,6 +516,8 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
     assert result.exit_code == 0
     assert "image ready" in result.output
+    assert "lighter Python" in result.output
+    assert "Containerfile.python-cuda" in result.output
     data = tomllib.loads(config_file.read_text())
     assert data["container_image"] == str(output)
 

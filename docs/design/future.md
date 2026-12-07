@@ -12,6 +12,12 @@ Executors planned in future work:
 - **Cloud batch**: adapters for cloud job APIs (for example AWS Batch, GCP Batch).
 - **Kubernetes**: Jobs/CronJobs as the execution tier.
 
+## Container images
+
+The deployment image is one per Faberon server today (`container_image`), built from a Containerfile in `docs/containerfiles/` (the lighter `Containerfile.python` by default; `Containerfile.python-cuda` adds the CUDA toolkit for mixed campaigns).
+
+- **Per-campaign container images.** A plan field selecting from an operator allowlist of approved images, validated at campaign creation with the same shape as `readonly_root` and the planned `allowed_programs`. Promote when one union image stops scaling: many toolchains, gigabytes of image that most campaigns never use. The Containerfile directory is the seed for the allowlist. v0.4.0.md names this out of scope for the security release.
+
 ## Chat topology
 
 Default is Pi on the login node next to the brain (see [design.md](design.md)).

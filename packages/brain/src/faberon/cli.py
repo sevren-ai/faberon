@@ -20,6 +20,7 @@ from sqlalchemy.exc import ArgumentError
 from typer import Argument, FileText, Option, echo
 
 from . import __version__, config
+from . import image as image_mod
 from .schema import Event, ResearchPlan
 
 _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
@@ -407,18 +408,29 @@ def init() -> None:
     if executor == "slurm":
         image_path = Path(config.container_image()).expanduser()
         if not image_path.is_file():
-            if typer.confirm("No container image yet. Build it now?", default=True):
-                from . import image as image_mod
-
+            echo(
+                "no container image yet; the default is the lighter Python "
+                "image (docs/containerfiles/Containerfile.python)"
+            )
+            echo(
+                "for CUDA campaigns, build the union variant afterwards: "
+                "faberon image build --containerfile "
+                "docs/containerfiles/Containerfile.python-cuda"
+            )
+            if typer.confirm("Build the lighter Python image now?", default=True):
                 try:
-                    image_mod.build_image(Path("docs/Containerfile"), image_path)
+                    image_mod.build_image(image_mod.default_containerfile(), image_path)
                 except image_mod.ImageBuildError as exc:
                     echo(str(exc), err=True)
                 else:
                     image_mod.register_in_config(image_path)
                     echo(f"image ready at {image_path}")
             else:
-                echo("build it later with: faberon image build")
+                echo(
+                    "build it later with: faberon image build "
+                    "(optionally --containerfile "
+                    "docs/containerfiles/Containerfile.python-cuda)"
+                )
     echo("start the server with: faberon serve")
 
 
@@ -700,17 +712,15 @@ def chat(ctx: typer.Context) -> None:
 @image_app.command("build")
 def image_build(
     containerfile: Path = Option(
-        Path("docs/Containerfile"),
+        image_mod.default_containerfile(),
         "--containerfile",
-        help="The image definition to build.",
+        help="The image definition to build (default: the lighter Python image).",
     ),
 ) -> None:
     """Build the job image and register it as container_image."""
-    from . import image as image_mod
-
     if not containerfile.is_file():
         echo(
-            f"no {containerfile}: run from the repo checkout, or pass --containerfile",
+            f"no {containerfile}: pass --containerfile, or build from a repo checkout",
             err=True,
         )
         raise typer.Exit(code=2)

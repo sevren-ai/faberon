@@ -34,7 +34,9 @@ If you want to change the location of this file, you can set an env var `FABERON
 faberon image build
 ```
 
-Run this instruction from the repo checkout. It builds the job image from the reference [Containerfile](Containerfile) (edit it to your toolchain) with docker, podman, or enroot, converts it for the cluster, and writes `container_image` into the config. `faberon init` offers to run it for you; re-run it whenever the Containerfile changes.
+Run this instruction from anywhere; the reference [Containerfile.python](containerfiles/Containerfile.python) is resolved against the repo, not your cwd. It builds the job image from the reference file (the lighter default; edit it to your toolchain) with docker, podman, or enroot, converts it for the cluster, and writes `container_image` into the config. `faberon init` offers to run it for you; re-run it whenever the Containerfile changes.
+
+One image per deployment, carrying the union of the toolchains your campaigns use. The lighter Python image is the default; when you need CUDA, build the bigger union variant instead: `faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB). Per-campaign images are future work; see [future.md](design/future.md).
 
 If the machine has no image builder, the command prints a build-elsewhere recipe; the moving parts are explained in [internals.md](internals.md).
 

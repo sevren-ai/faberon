@@ -1,4 +1,5 @@
-# Reference image for Faberon's Slurm job sandbox.
+# Reference image for Faberon's Slurm job containers: the lighter default
+# (Python + uv).
 #
 # Build (on the login node, or anywhere with a builder):
 #   docker build -t faberon-image:local -f docs/Containerfile docs/

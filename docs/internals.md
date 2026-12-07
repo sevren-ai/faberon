@@ -42,7 +42,7 @@ Four pieces: an **OCI image** is what `docker build` makes from a Containerfile 
 #### Build the image
 
 - **Locally, no infrastructure:** `faberon image build`. On a cluster login node this takes the enroot backend: import the FROM image (`docker://`, needs egress and GNU parallel), writable container, `RUN` lines as root with the host network, `COPY --from` via a read-only mount of the source rootfs, atomic export. It reproduces `FROM`, `RUN`, and `COPY --from`; other instructions need docker or podman.
-- **On a workstation with a builder:** `podman build -t faberon-image:local -f docs/Containerfile docs/`, `podman save -o faberon-image.tar faberon-image:local`, copy the tar over, `enroot import -o <image-path> docker-archive://faberon-image.tar`.
+- **On a workstation with a builder:** `podman build -t faberon-image:local -f docs/containerfiles/Containerfile.python docs/`, `podman save -o faberon-image.tar faberon-image:local`, copy the tar over, `enroot import -o <image-path> docker-archive://faberon-image.tar`.
 - **No build at all:** reference image plus a `readonly_mounts` wheel cache (`uv pip download` on any networked machine, `uv pip install --no-index --find-links /wheels` in the job). Toolchain belongs in the image; data belongs in mounts.
 - **Reuse:** an image for your toolchain already on the shared filesystem? Point `container_image` at it and skip the build.
 
@@ -66,5 +66,5 @@ Read the job log first: `{repo}/.faberon/scratch/<key>/<key>-<jobid>.out` (host-
 | `pyxis: couldn't start container` | image path or a mount source missing on the compute node; put the sqsh and mounts on the shared filesystem, readable |
 | `cat: .../<user>-groups: No such file or directory` | cosmetic site-hook noise; ignore |
 | `nvidia-smi: No such file or directory` in the container | musl-based image (Alpine); the NVIDIA hook needs glibc, rebuild from `ubuntu:24.04` |
-| `Invalid argument: ghcr.io/...` from `enroot import` | enroot's `docker://` rejects non-Hub registry refs on the reference cluster; install the tool with its own installer (the curl route, as in `docs/Containerfile`) or build with docker/podman |
+| `Invalid argument: ghcr.io/...` from `enroot import` | enroot's `docker://` rejects non-Hub registry refs on the reference cluster; install the tool with its own installer (the curl route, as in `docs/containerfiles/Containerfile.python`) or build with docker/podman |
 | job `CANCELLED` after ~2 s, no log | task-setup environment problem (the `--export=ALL,var=val` sbatch form kills batch jobs on the reference cluster); Faberon uses `--container-env` plus a subprocess-env value instead |
