@@ -25,7 +25,12 @@ from ..executor.slurm import SlurmExecutor
 from ..ledger import Ledger
 from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_branch
 from ..schema.events import Actor, Event, EventType
-from ..schema.plan import ResearchPlan, read_target_text, resolve_target_in_repo
+from ..schema.plan import (
+    ResearchPlan,
+    read_target_text,
+    resolve_readonly_mounts,
+    resolve_target_in_repo,
+)
 from ..workflow import (
     AgentProposer,
     CampaignRunner,
@@ -167,6 +172,15 @@ def _launch_campaign(
         resolve_target_in_repo(repo_path, plan.target_file)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+
+    # Data mounts stay under the deployment's allowlist root.
+    try:
+        resolved_mounts = resolve_readonly_mounts(
+            config.readonly_root(), plan.readonly_mounts
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    plan = plan.model_copy(update={"readonly_mounts": resolved_mounts})
 
     # A plan may not request more GPUs per job than the deployment allows.
     if max_gpus is not None and plan.gpus > max_gpus:
@@ -391,6 +405,7 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     gpus = config.slurm_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
+        container_image=config.container_image(),
         max_gpus=gpus,
         max_walltime=config.max_time(),
     )

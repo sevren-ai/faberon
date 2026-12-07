@@ -164,11 +164,20 @@ _SERVE_SLURM = (
 
 
 def _serve_setup(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str = ""
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_config: str = "",
+    with_image: bool = True,
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
-    config_file.write_text(_SERVE_CONFIG + extra_config)
+    text = _SERVE_CONFIG + extra_config
+    if with_image:
+        # The Slurm executor requires a container image; the local one ignores it.
+        image = tmp_path / "image.sqsh"
+        image.touch()
+        text += f'container_image = "{image}"\n'
+    config_file.write_text(text)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
@@ -254,6 +263,91 @@ def test_serve_slurm_requires_token_and_account(
     assert "slurm_account" in result.output
 
 
+def test_serve_slurm_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Without a configured or default image, serve points at image build."""
+    monkeypatch.setattr(
+        cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "missing.sqsh")
+    )
+    _serve_setup(tmp_path, monkeypatch, _SERVE_SLURM, with_image=False)
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "no container image" in result.output
+    assert "faberon image build" in result.output
+
+
+def test_serve_slurm_nonexisting_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A container_image pointing at a missing file fails the preflight."""
+    _serve_setup(
+        tmp_path,
+        monkeypatch,
+        _SERVE_SLURM + f'container_image = "{tmp_path}/missing.sqsh"\n',
+        with_image=False,
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "no container image" in result.output
+
+
+def test_image_build_missing_containerfile(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A missing Containerfile fails with guidance."""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(tmp_path / "missing")]
+    )
+    assert result.exit_code == 2
+    assert "pass --containerfile" in result.output
+
+
+def test_image_build_no_builder(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Without docker or podman, the command prints the manual route."""
+    from faberon import image as image_mod
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    monkeypatch.setattr(image_mod, "_builder", lambda: None)
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "o.sqsh"))
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert result.exit_code == 2
+    assert "no image builder" in result.output
+
+
+def test_image_build_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A successful build writes container_image; a re-run is idempotent."""
+    from faberon import image as image_mod
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    output = tmp_path / "out.sqsh"
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+
+    def fake_build(containerfile, output):
+        output.touch()
+
+    monkeypatch.setattr(image_mod, "build_image", fake_build)
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert result.exit_code == 0
+    assert "image ready" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["container_image"] == str(output)
+
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", str(containerfile)]
+    )
+    assert "up to date" in result.output
+
+
 @pytest.mark.no_sbatch
 def test_serve_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch on PATH, serve picks the local executor."""
@@ -298,6 +392,7 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
+        + f'container_image = "{tmp_path}/image.sqsh"\n'
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"
@@ -333,16 +428,18 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
         "# Generated by scripts/db/install-postgres-no-sudo.sh.\n"
         'export PATH="/x/bin:\\$PATH"\n'
         'export FABERON_PG_PREFIX="/x"\n'
-        'export FABERON_PG_URL="postgres://landso:secret123@localhost:54329/faberon"\n'
+        'export FABERON_PG_URL="postgres://someuser:secret123@localhost:13579/faberon"\n'
     )
     # Postgres URL (default from postgres.env), model, executor, repo root.
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
-    assert data["database_url"] == "postgres://landso:secret123@localhost:54329/faberon"
+    assert (
+        data["database_url"] == "postgres://someuser:secret123@localhost:13579/faberon"
+    )
     # The password is never shown: the prompt displays the masked URL.
     assert "secret123" not in result.output
-    assert "landso:***@localhost:54329" in result.output
+    assert "someuser:***@localhost:13579" in result.output
 
 
 def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -385,7 +482,18 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.sbatch
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """With sbatch present, init defaults to Slurm and asks for the account."""
+    from faberon import image as image_mod
+
     config_file = _init_env(tmp_path, monkeypatch)
+    # Isolate from the machine's real default image so the offer fires.
+    monkeypatch.setattr(
+        cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "missing.sqsh")
+    )
+
+    def no_build(*args):
+        raise image_mod.ImageBuildError("no builder in the test")
+
+    monkeypatch.setattr(image_mod, "build_image", no_build)
     # Postgres URL (default), model, executor (default: slurm), account,
     # GPUs (default), repo root (default).
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
@@ -397,6 +505,31 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
     assert "env" not in data
+    assert "lighter Python" in result.output
+    assert "Containerfile.python-cuda" in result.output
+
+
+@pytest.mark.sbatch
+def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """init offers to build the job image and registers it on success."""
+    from faberon import image as image_mod
+
+    config_file = _init_env(tmp_path, monkeypatch)
+    output = tmp_path / "faberon.sqsh"
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))
+
+    def fake_build(containerfile, out):
+        out.touch()
+
+    monkeypatch.setattr(image_mod, "build_image", fake_build)
+    # Same prompts as test_init_slurm; the offer is accepted with the default yes.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
+    assert result.exit_code == 0
+    assert "image ready" in result.output
+    assert "lighter Python" in result.output
+    assert "Containerfile.python-cuda" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["container_image"] == str(output)
 
 
 @pytest.mark.no_sbatch

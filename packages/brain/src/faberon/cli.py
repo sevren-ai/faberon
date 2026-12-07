@@ -20,6 +20,7 @@ from sqlalchemy.exc import ArgumentError
 from typer import Argument, FileText, Option, echo
 
 from . import __version__, config
+from . import image as image_mod
 from .ledger import SCHEMA_VERSION, NewerSchemaError, SchemaError, ensure_schema
 from .schema import Event, ResearchPlan
 
@@ -48,6 +49,8 @@ app = typer.Typer(
     help="Faberon: run autonomous ML research campaigns.",
     no_args_is_help=True,
 )
+image_app = typer.Typer(help="The Slurm job image.", no_args_is_help=True)
+app.add_typer(image_app, name="image")
 
 
 def _print_version(value: bool) -> None:
@@ -152,6 +155,14 @@ def serve(
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
+    if name == "slurm":
+        image = Path(
+            settings.get("container_image") or config.DEFAULT_CONTAINER_IMAGE
+        ).expanduser()
+        if not image.is_file():
+            echo(f"no container image at {image}", err=True)
+            echo("build it with: faberon image build", err=True)
+            raise typer.Exit(code=2)
     db_url = settings["database_url"]
     if err := _probe_db(db_url):
         echo(f"cannot connect to Postgres at {_redact(db_url)}: {err}", err=True)
@@ -476,6 +487,32 @@ def init() -> None:
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+    if executor == "slurm":
+        image_path = Path(config.container_image()).expanduser()
+        if not image_path.is_file():
+            echo(
+                "no container image yet; the default is the lighter Python "
+                "image (docs/containerfiles/Containerfile.python)"
+            )
+            echo(
+                "for CUDA campaigns, build the union variant afterwards: "
+                "faberon image build --containerfile "
+                "docs/containerfiles/Containerfile.python-cuda"
+            )
+            if typer.confirm("Build the lighter Python image now?", default=True):
+                try:
+                    image_mod.build_image(image_mod.default_containerfile(), image_path)
+                except image_mod.ImageBuildError as exc:
+                    echo(str(exc), err=True)
+                else:
+                    image_mod.register_in_config(image_path)
+                    echo(f"image ready at {image_path}")
+            else:
+                echo(
+                    "build it later with: faberon image build "
+                    "(optionally --containerfile "
+                    "docs/containerfiles/Containerfile.python-cuda)"
+                )
     echo("start the server with: faberon serve")
 
 
@@ -752,6 +789,36 @@ def chat(ctx: typer.Context) -> None:
     if shim is not None:
         os.execvp(shim, [shim, *ctx.args])
     _print_chat_install_guidance()
+
+
+@image_app.command("build")
+def image_build(
+    containerfile: Path = Option(
+        image_mod.default_containerfile(),
+        "--containerfile",
+        help="The image definition to build (default: the lighter Python image).",
+    ),
+) -> None:
+    """Build the job image and register it as container_image."""
+    if not containerfile.is_file():
+        echo(
+            f"no {containerfile}: pass --containerfile, or build from a repo checkout",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    output = Path(config.container_image()).expanduser()
+    if image_mod.image_is_current(containerfile, output):
+        echo(f"image is up to date at {output}")
+        return
+    echo(f"building the job image from {containerfile} ...")
+    try:
+        image_mod.build_image(containerfile, output)
+    except image_mod.ImageBuildError as exc:
+        echo(str(exc), err=True)
+        raise typer.Exit(code=2) from None
+    if image_mod.register_in_config(output):
+        echo(f"wrote container_image to {config.config_path()}")
+    echo(f"image ready at {output}")
 
 
 def main() -> None:

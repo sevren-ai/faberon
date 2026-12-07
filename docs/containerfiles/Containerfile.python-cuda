@@ -1,0 +1,26 @@
+# Union toolchain for mixed Python + CUDA campaigns: the CUDA toolkit is
+# baked in, Python and uv ride along. Bigger than Containerfile.python
+# (~3-5 GB), so it is opt-in: build with
+#   faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda
+#
+# The driver comes from the host via the NVIDIA hook at job runtime; the
+# toolkit (nvcc, headers, cudart) is baked in because jobs have no network.
+# Toolkit version must be <= the compute nodes' driver. Check with:
+#   srun --gres=gpu:1 nvidia-smi | grep "CUDA Version"
+# and pick a devel tag at or below it.
+#
+# glibc, not musl: the NVIDIA hook mounts host binaries such as
+# nvidia-smi into the container, and they need the glibc loader.
+FROM nvidia/cuda:13.0.2-devel-ubuntu24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        python3 \
+        python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv, the default runner for experiment commands. The installer picks the
+# libc-correct binary; copy it onto the default PATH.
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && cp /root/.local/bin/uv /usr/local/bin/uv

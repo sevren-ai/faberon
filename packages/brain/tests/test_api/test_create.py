@@ -12,6 +12,7 @@ import pytest
 from dbos import DBOS
 from fastapi.testclient import TestClient
 
+from faberon import config
 from faberon.api import create_app
 from faberon.executor import JobState
 from faberon.schema import EventType
@@ -66,6 +67,41 @@ def test_outside_repo(api: ApiFixture):
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
     assert "inside the repo" in response.json()["detail"]
+
+
+def test_no_readonly_root(api: ApiFixture):
+    """A plan naming data mounts is rejected when no readonly_root is set."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = ["/data/imagenet"]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "no Faberon readonly_root" in response.json()["detail"]
+
+
+def test_readonly_mount_escape(api: ApiFixture, tmp_path, monkeypatch):
+    """A data mount outside the root is rejected at creation."""
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setattr(config, "readonly_root", lambda: str(root))
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = [str(tmp_path / "elsewhere")]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "escapes readonly_root" in response.json()["detail"]
+
+
+def test_readonly_mounts_executor(api: ApiFixture, tmp_path, monkeypatch):
+    """Resolved data mounts land on the executor's submit request."""
+    data = tmp_path / "data" / "imagenet"
+    data.mkdir(parents=True)
+    monkeypatch.setattr(config, "readonly_root", lambda: str(tmp_path / "data"))
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = [str(data)]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 201
+    handle = DBOS.retrieve_workflow(response.json()["workflow_id"])
+    handle.get_result()
+    assert api.executor.requests[0].readonly_mounts == [str(data)]
 
 
 def test_absolute_target(api: ApiFixture):

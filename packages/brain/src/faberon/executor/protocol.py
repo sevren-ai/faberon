@@ -1,10 +1,17 @@
 """Job executor contract: submit, poll status, cancel."""
 
+import re
 import shlex
 from enum import StrEnum
 from typing import Protocol
 
 from pydantic import BaseModel, Field, model_validator
+
+_JOB_ID_SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _sanitize_job_id(job_id: str) -> str:
+    return _JOB_ID_SAFE.sub("_", job_id)
 
 
 class JobState(StrEnum):
@@ -30,6 +37,7 @@ class SubmitRequest(BaseModel):
     gpus: int = Field(default=1, ge=1)
     output_path: str = Field(min_length=1)
     cwd: str = Field(min_length=1)
+    readonly_mounts: list[str] = Field(default_factory=list)
 
     @property
     def argv(self) -> list[str]:

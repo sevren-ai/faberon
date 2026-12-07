@@ -24,6 +24,7 @@ class ResearchPlan(BaseModel):
     max_concurrency: int = Field(default=1, ge=1)
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
+    readonly_mounts: list[str] = Field(default_factory=list)
 
     @field_validator("metric")
     @classmethod
@@ -50,6 +51,29 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     resolved = (repo / target).resolve()
     if not resolved.is_relative_to(repo):
         raise ValueError("target_file must stay inside the repo")
+    return resolved
+
+
+def resolve_readonly_mounts(root: str | None, mounts: list[str]) -> list[str]:
+    """Validate and resolve a plan's read-only mounts, rejecting escape."""
+    if not mounts:
+        return []
+    if root is None:
+        raise ValueError(
+            "plan has readonly_mounts, but no Faberon readonly_root is configured"
+        )
+    resolved_root = Path(root).resolve()
+    resolved = []
+    for mount in mounts:
+        path = Path(mount)
+        if not path.is_absolute():
+            raise ValueError(f"readonly_mounts entry {mount!r} must be absolute")
+        path = path.resolve()
+        if not path.is_relative_to(resolved_root):
+            raise ValueError(f"readonly_mounts entry {mount!r} escapes readonly_root")
+        if not path.is_dir():
+            raise ValueError(f"readonly_mounts entry {mount!r} is not a directory")
+        resolved.append(str(path))
     return resolved
 
 

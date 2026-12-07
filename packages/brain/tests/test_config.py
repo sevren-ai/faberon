@@ -92,7 +92,15 @@ def test_optional_accessors_return_none(config_file):
     assert config.executor() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
+    assert config.readonly_root() is None
     assert config.max_time() is None
+
+
+def test_container_image(config_file):
+    """The configured path wins; unset, the default location applies."""
+    assert config.container_image() == config.DEFAULT_CONTAINER_IMAGE
+    config_file.write_text('container_image = "/images/faberon.sqsh"\n')
+    assert config.container_image() == "/images/faberon.sqsh"
 
 
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):

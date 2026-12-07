@@ -78,7 +78,11 @@ def pytest_configure() -> None:
             _postgres_note = f"database_url must not point at {TEST_DB_NAME}"
         else:
             _postgres_note = f"cannot parse database_url {base_url!r}"
-    values = {key: real[key] for key in ("model", "slurm_account") if real.get(key)}
+    values = {
+        key: real[key]
+        for key in ("model", "slurm_account", "container_image")
+        if real.get(key)
+    }
     if test_url:
         values["database_url"] = test_url
     # The generated config must be complete, as serve demands.
@@ -138,6 +142,12 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
             pytest.skip("set FABERON_SLURM_INTEGRATION=1 to run on-cluster Slurm tests")
         if not config.slurm_account():
             pytest.skip("no slurm_account in the config file: run `faberon init`")
+    if "cuda" in item.keywords:
+        if not os.environ.get("FABERON_CUDA_INTEGRATION"):
+            pytest.skip(
+                "set FABERON_CUDA_INTEGRATION=1 to run the CUDA image tests "
+                "(cluster.sh --cuda)"
+            )
     if "llm" in item.keywords:
         try:
             model = config.model()
@@ -173,6 +183,27 @@ def make_repo(tmp_path: Path, baseline: str = "baseline") -> Path:
 def repo(tmp_path: Path) -> Path:
     """A git repo at ``tmp_path/repo`` with one baseline commit of train.py."""
     return make_repo(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def container_image() -> str:
+    """The deployment container image the tests run against.
+
+    Resolved like production: FABERON_TEST_CONTAINER_IMAGE override, else
+    the configured-or-default container_image path. When no image exists,
+    skips with the build command: the suite verifies the artifact jobs
+    actually run in, never a stand-in.
+    """
+    override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
+    if override:
+        return override
+    image = Path(config.container_image()).expanduser()
+    if not image.is_file():
+        pytest.skip(
+            f"no container image at {image}: run `faberon image build` "
+            "(or set FABERON_TEST_CONTAINER_IMAGE to a sqsh on the shared fs)"
+        )
+    return str(image)
 
 
 def make_plan(**overrides) -> ResearchPlan:

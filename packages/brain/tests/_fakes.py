@@ -62,9 +62,11 @@ class FakeExecutor:
         self._elapsed_seconds = elapsed_seconds
         self._max_gpus = max_gpus
         self.submit_count = 0
+        self.requests: list[SubmitRequest] = []
 
     def submit(self, request: SubmitRequest) -> SubmitResult:
         self.submit_count += 1
+        self.requests.append(request)
         # Create a dummy stdout/stderr file if a test didn't pre-write one.
         out = Path(request.output_path)
         if not out.exists():

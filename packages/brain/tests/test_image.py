@@ -1,0 +1,293 @@
+"""Unit tests for the image build backends (faberon.image).
+
+The docker/podman path is covered through the CLI tests (monkeypatched
+subprocess); these cover the enroot builder, which reproduces a
+Containerfile's FROM/RUN/COPY --from with create/start/export alone.
+"""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from faberon.image import (
+    ImageBuildError,
+    _as_uri,
+    _builder,
+    _enroot_build,
+    _no_builder_message,
+    _parse_containerfile,
+    build_image,
+    default_containerfile,
+)
+
+_REFERENCE = (
+    "FROM ubuntu:24.04\n"
+    "\n"
+    "RUN apt-get update && apt-get install -y --no-install-recommends \\\n"
+    "        ca-certificates \\\n"
+    "        curl \\\n"
+    "        python3 \\\n"
+    "        python3-venv \\\n"
+    "    && rm -rf /var/lib/apt/lists/*\n"
+    "\n"
+    "RUN curl -LsSf https://astral.sh/uv/install.sh | sh \\\n"
+    "    && cp /root/.local/bin/uv /usr/local/bin/uv\n"
+)
+
+_WITH_COPY = (
+    "FROM ubuntu:24.04\nCOPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv\n"
+)
+
+
+def _containerfile(tmp_path, body: str = _REFERENCE) -> Path:
+    path = tmp_path / "Containerfile"
+    path.write_text(body)
+    return path
+
+
+def test_parse_reference_containerfile(tmp_path):
+    """FROM and both RUN lines (with continuations) parse; the reference
+    image installs uv from the installer, no COPY --from."""
+    from_image, runs, copies = _parse_containerfile(_containerfile(tmp_path))
+    assert from_image == "ubuntu:24.04"
+    assert runs == [
+        "apt-get update && apt-get install -y --no-install-recommends "
+        "ca-certificates curl python3 python3-venv && rm -rf /var/lib/apt/lists/*",
+        "curl -LsSf https://astral.sh/uv/install.sh | sh "
+        "&& cp /root/.local/bin/uv /usr/local/bin/uv",
+    ]
+    assert copies == []
+
+
+def test_parse_rejects_unsupported(tmp_path):
+    """Instructions outside FROM/RUN/COPY--from fail with a clear error."""
+    path = _containerfile(tmp_path, "FROM ubuntu:24.04\nENV A=1\n")
+    with pytest.raises(ImageBuildError, match="does not support ENV"):
+        _parse_containerfile(path)
+
+
+def test_parse_rejects_multi_stage(tmp_path):
+    """A second FROM stage is beyond the enroot builder."""
+    path = _containerfile(tmp_path, "FROM a\nFROM b\n")
+    with pytest.raises(ImageBuildError, match="one FROM stage"):
+        _parse_containerfile(path)
+
+
+def test_parse_rejects_missing_from(tmp_path):
+    path = _containerfile(tmp_path, "RUN true\n")
+    with pytest.raises(ImageBuildError, match="no FROM line"):
+        _parse_containerfile(path)
+
+
+def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
+    """The reference Containerfile is found via the repo root, not the cwd."""
+    monkeypatch.chdir(tmp_path)
+    path = default_containerfile()
+    assert path.name == "Containerfile.python"
+    assert path.parent.name == "containerfiles"
+    assert path.is_file()
+
+
+def test_as_uri():
+    """Bare references get docker://; schemes pass through unchanged."""
+    assert _as_uri("ubuntu:24.04") == "docker://ubuntu:24.04"
+    assert (
+        _as_uri("ghcr.io/astral-sh/uv:latest") == "docker://ghcr.io/astral-sh/uv:latest"
+    )
+    assert _as_uri("docker://alpine:3") == "docker://alpine:3"
+
+
+class _Recorder:
+    """A subprocess.run stand-in: records argv and fakes enroot's artifacts
+    (the import's squashfs, the create's extracted rootfs)."""
+
+    def __init__(
+        self,
+        data_path: Path,
+        fail_on: str | None = None,
+        create_artifacts: bool = True,
+    ):
+        self.argv: list[list[str]] = []
+        self.kwargs: list[dict] = []
+        self.fail_on = fail_on
+        self.create_artifacts = create_artifacts
+        self.data_path = data_path
+
+    def __call__(self, args, **kwargs):
+        self.argv.append(list(args))
+        self.kwargs.append(kwargs)
+        rc = 1 if self.fail_on is not None and self.fail_on in args else 0
+        if rc == 0 and self.create_artifacts and args[0] == "enroot":
+            if args[1] == "import":
+                out = Path(args[args.index("-o") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text("sqsh")
+            elif args[1] == "create":
+                name = args[args.index("-n") + 1]
+                (self.data_path / name).mkdir(parents=True, exist_ok=True)
+        return subprocess.CompletedProcess(args, rc, "", "boom" if rc else "")
+
+
+def _enroot_paths(recorder: _Recorder) -> list[str]:
+    """The enroot subcommands in call order (import/create/start/export/remove)."""
+    return [args[1] for args in recorder.argv if args[0] == "enroot"]
+
+
+def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The reference cycle: import base, create, two RUN steps, export, cleanup."""
+    data_path = tmp_path / "enroot-data"
+    recorder = _Recorder(data_path)
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(data_path))
+    replaced: list[tuple[str, str]] = []
+    monkeypatch.setattr("os.replace", lambda src, dst: replaced.append((src, dst)))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    _enroot_build(_containerfile(tmp_path), output, {})
+
+    subcommands = _enroot_paths(recorder)
+    assert subcommands == ["import", "create", "start", "start", "export", "remove"]
+
+    starts = [a for a in recorder.argv if a[1] == "start"]
+    assert all("--root" in a and "-w" in a for a in starts)
+    assert "apt-get update" in starts[0][-1]
+    assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in starts[1][-1]
+    assert "cp /root/.local/bin/uv /usr/local/bin/uv" in starts[1][-1]
+
+    # CUDA base images fire the NVIDIA hook via their baked env; the build
+    # passes void to disable it on the login node (no nvidia-container-cli).
+    start_envs = [
+        k["env"] for a, k in zip(recorder.argv, recorder.kwargs) if a[1] == "start"
+    ]
+    assert all(e["NVIDIA_VISIBLE_DEVICES"] == "void" for e in start_envs)
+
+    # The export renames atomically onto the output path.
+    assert len(replaced) == 1
+    assert str(replaced[0][1]) == str(output)
+    # The temp export is gone, and the build container was force-removed.
+    assert list(output.parent.glob("*.tmp")) == []
+    removes = [a for a in recorder.argv if a[1] == "remove"]
+    assert all("-f" in a for a in removes)
+
+
+def test_enroot_build_copy_from(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """COPY --from imports the source image and copies the file via an ro mount."""
+    data_path = tmp_path / "enroot-data"
+    recorder = _Recorder(data_path)
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(data_path))
+    monkeypatch.setattr("os.replace", lambda src, dst: None)
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    _enroot_build(_containerfile(tmp_path, _WITH_COPY), output, {})
+
+    subcommands = _enroot_paths(recorder)
+    assert subcommands == [
+        "import",
+        "create",
+        "import",
+        "create",
+        "start",
+        "export",
+        "remove",
+        "remove",
+    ]
+    copy_call = next(a for a in recorder.argv if a[1] == "start")
+    mount = copy_call[copy_call.index("-m") + 1]
+    assert mount.endswith(":/mnt:ro")
+    assert str(data_path) in mount
+    assert "cp -f /mnt/uv /usr/local/bin/uv" in copy_call[-1]
+
+
+def test_enroot_import_must_produce_a_file(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """enroot can print [ERROR] and exit 0: a missing artifact fails here."""
+    recorder = _Recorder(tmp_path / "enroot-data", create_artifacts=False)
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    with pytest.raises(ImageBuildError, match="produced no image"):
+        _enroot_build(_containerfile(tmp_path), output, {})
+    assert not output.exists()
+
+
+def test_enroot_create_must_extract(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A create that extracts nothing fails before any mount happens."""
+    recorder = _Recorder(tmp_path / "enroot-data")
+    real_call = recorder.__call__
+
+    def no_extract(args, **kwargs):
+        # The import writes its sqsh; the create extracts nothing.
+        if args[0] == "enroot" and args[1] == "create":
+            recorder.argv.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_call(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", no_extract)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    with pytest.raises(ImageBuildError, match="extracted nothing"):
+        _enroot_build(_containerfile(tmp_path), output, {})
+
+
+def test_enroot_build_failure_cleans_up(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A failed step raises and still removes build containers and temp files."""
+    recorder = _Recorder(tmp_path / "enroot-data", fail_on="import")
+    monkeypatch.setattr(subprocess, "run", recorder)
+    monkeypatch.setenv("ENROOT_DATA_PATH", str(tmp_path / "enroot-data"))
+    output = tmp_path / "out" / "faberon.sqsh"
+
+    with pytest.raises(ImageBuildError, match="enroot import failed"):
+        _enroot_build(_containerfile(tmp_path), output, {})
+
+    assert not output.exists()
+    assert list(output.parent.glob("*.tmp")) == []
+    subcommands = _enroot_paths(recorder)
+    assert subcommands[-1] == "remove"  # cleanup ran despite the failure
+
+
+def test_builder_falls_back_to_enroot(monkeypatch: pytest.MonkeyPatch):
+    """No docker and no podman: enroot is the builder."""
+    monkeypatch.setattr(
+        "shutil.which",
+        lambda cmd: "/usr/bin/enroot" if cmd == "enroot" else None,
+    )
+    argv, scheme, extra = _builder()
+    assert scheme == "enroot"
+    assert argv == ["/usr/bin/enroot"]
+    assert extra == {}
+
+
+def test_build_image_uses_enroot_when_no_docker(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """With only enroot available, build_image takes the cycle, not docker build."""
+    monkeypatch.setattr("faberon.image._builder", lambda: (["enroot"], "enroot", {}))
+    called: list[tuple[Path, Path]] = []
+    monkeypatch.setattr(
+        "faberon.image._enroot_build",
+        lambda containerfile, output, env: called.append((containerfile, output)),
+    )
+    containerfile = _containerfile(tmp_path)
+    output = tmp_path / "out.sqsh"
+    build_image(containerfile, output)
+    assert called == [(containerfile, output)]
+
+
+def test_no_builder_message_hints(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """The manual recipe names the enroot route when enroot is absent."""
+    monkeypatch.setattr("shutil.which", lambda cmd: None)
+    message = _no_builder_message(tmp_path / "out.sqsh")
+    assert "install enroot" in message
+    assert "docker-archive://" in message
+
+    monkeypatch.setattr(
+        "shutil.which",
+        lambda cmd: (
+            "/usr/bin/dockerd-rootless.sh" if cmd == "dockerd-rootless.sh" else None
+        ),
+    )
+    message = _no_builder_message(tmp_path / "out.sqsh")
+    assert "dockerd-rootless.sh" in message

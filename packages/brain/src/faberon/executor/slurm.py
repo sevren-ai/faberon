@@ -1,11 +1,21 @@
 """Slurm executor: real sbatch/sacct/scancel adapter."""
 
+import dataclasses
 import logging
+import os
 import shlex
+import shutil
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 
-from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult
+from .protocol import (
+    JobInfo,
+    JobState,
+    SubmitRequest,
+    SubmitResult,
+    _sanitize_job_id,
+)
 
 # Prefix keeps Faberon job names apart from unrelated jobs on a shared cluster
 JOB_NAME_PREFIX = "faberon:"
@@ -32,13 +42,49 @@ _FAILED_STATES = {
 }
 
 
-def _render_script(command: Sequence[str]) -> str:
+@dataclasses.dataclass(frozen=True)
+class ContainerSpec:
+    """What a job needs to run in a container: the image plus the bind mounts."""
+
+    image: str
+    repo: str
+    scratch: str
+    readonly_mounts: tuple[str, ...] = ()
+
+
+def _render_script(command: Sequence[str], *, drop_network: bool = False) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
     quoted = " ".join(shlex.quote(a) for a in command)
-    script += "exec " + quoted + "\n"
+    if drop_network:
+        # Drop the job into an empty network namespace before its command runs.
+        script += "exec unshare -n " + quoted + "\n"
+    else:
+        script += "exec " + quoted + "\n"
     return script
+
+
+def _render_container_args(spec: ContainerSpec, *, gpus: int) -> list[str]:
+    """The pyxis flags that confine one job."""
+    mounts = [f"{spec.repo}:{spec.repo}:ro"]
+    mounts += [f"{path}:{path}:ro" for path in spec.readonly_mounts]
+    # Scratch comes last, so it shadows its own subdirectory of the repo.
+    mounts.append(f"{spec.scratch}:{spec.scratch}")
+    args = [
+        f"--container-image={spec.image}",
+        "--no-container-mount-home",
+        f"--container-mounts={','.join(mounts)}",
+        # Root in the container's user namespace: needed for unshare -n.
+        "--container-remap-root",
+    ]
+    if gpus > 0:
+        # enroot's NVIDIA hook reads NVIDIA_VISIBLE_DEVICES from the container
+        # environment; --container-env preserves it from the job environment,
+        # where submit() sets it. The --export=ALL,var=val form gets batch
+        # jobs killed on the reference cluster, so it is not used.
+        args.append("--container-env=NVIDIA_VISIBLE_DEVICES")
+    return args
 
 
 def _render_sbatch(
@@ -50,6 +96,7 @@ def _render_sbatch(
     output: str | None = None,
     gpus: int = 1,
     time_limit: int,
+    container: ContainerSpec | None = None,
 ) -> list[str]:
     args = [
         "sbatch",
@@ -62,7 +109,11 @@ def _render_sbatch(
     ]
     if output is not None:
         args.append(f"--output={output}")
-    args += ["--wrap", _render_script(command)]
+    drop_network = container is not None
+    if drop_network:
+        args += _render_container_args(container, gpus=gpus)
+    script = _render_script(command, drop_network=drop_network)
+    args += ["--wrap", script]
     return args
 
 
@@ -103,6 +154,14 @@ def _map_state(
     raise ValueError(f"unrecognized Slurm state: {slurm_state!r}")
 
 
+def pyxis_available() -> bool:
+    """True when sbatch exposes the pyxis plugin's --container-image option."""
+    if shutil.which("sbatch") is None:
+        return False
+    result = subprocess.run(["sbatch", "--help"], capture_output=True, text=True)
+    return "--container-image" in result.stdout
+
+
 class SlurmExecutor:
     """Executor backed by a local Slurm install.
 
@@ -114,10 +173,16 @@ class SlurmExecutor:
         self,
         account: str,
         *,
+        container_image: str,
         max_gpus: int | None = None,
         max_walltime: int | None = None,
     ) -> None:
+        # jobs always run in the container.
+        image = Path(container_image).expanduser()
+        if not image.is_file():
+            raise ValueError(f"container_image {image} does not exist or is not a file")
         self._account = account
+        self._container_image = str(image)
         self._max_gpus = max_gpus
         self._max_walltime = max_walltime
 
@@ -154,18 +219,40 @@ class SlurmExecutor:
         existing = self._find_job_by_name(job_name)
         if existing is not None:
             return SubmitResult(job_id=existing, gpus=gpus, walltime=walltime)
+        scratch = (
+            Path(request.cwd)
+            / ".faberon"
+            / "scratch"
+            / _sanitize_job_id(request.submission_key)
+        )
+        # The one place the job may write; private to the submitting user.
+        scratch.mkdir(parents=True, exist_ok=True)
+        os.chmod(scratch, 0o700)
+        container = ContainerSpec(
+            image=self._container_image,
+            repo=request.cwd,
+            scratch=str(scratch),
+            readonly_mounts=tuple(request.readonly_mounts),
+        )
+        env = None
+        if gpus > 0:
+            # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
+            # submission environment, so the value must be present there.
+            env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "all"}
         result = subprocess.run(
             _render_sbatch(
                 job_name,
                 self._account,
                 request.argv,
-                cwd=request.cwd,
+                cwd=str(scratch),
                 output=request.output_path,
                 gpus=gpus,
                 time_limit=walltime,
+                container=container,
             ),
             capture_output=True,
             text=True,
+            env=env,
         )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "sbatch failed")
