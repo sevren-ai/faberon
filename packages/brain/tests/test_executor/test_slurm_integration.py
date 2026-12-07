@@ -73,7 +73,7 @@ def _request(
     cwd: str,
     output_path: str = "/tmp/faberon-it-%j.out",
 ) -> SubmitRequest:
-    # cwd must be on the shared filesystem: the sandbox bind-mounts it as
+    # cwd must be on the shared filesystem: the container bind-mounts it as
     # the job's repo and creates the scratch dir under it.
     return SubmitRequest.model_validate(
         {
@@ -130,7 +130,7 @@ def test_submit_same_key(executor: SlurmExecutor, tmp_path):
 
 
 def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
-    """One job verifies the sandbox properties of the production render.
+    """One job verifies the container properties of the production render.
 
     The executor renders the pyxis flags and the unshare -n wrapper from
     the request alone: repo as cwd, a data dir as readonly_mounts.

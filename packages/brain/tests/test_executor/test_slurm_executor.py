@@ -39,9 +39,9 @@ def test_container_image_exist(tmp_path):
         SlurmExecutor("minerva", container_image=str(tmp_path / "missing.sqsh"))
 
 
-def test_render_script_sandbox():
-    """A sandboxed script drops the network before exec'ing the command."""
-    script = _render_script(["python", "train.py", "--x=1 2"], sandbox=True)
+def test_render_script_drop_network():
+    """A drop_network script drops the network before exec'ing the command."""
+    script = _render_script(["python", "train.py", "--x=1 2"], drop_network=True)
     assert script == "#!/bin/sh\nset -eu\nexec unshare -n python train.py '--x=1 2'\n"
 
 
@@ -87,7 +87,7 @@ def test_render_container_args_cpu_only():
 
 
 def test_render_sbatch_with_container():
-    """A containerized job gets the pyxis flags and the sandboxed script."""
+    """A containerized job gets the pyxis flags and the unshare -n script."""
     spec = ContainerSpec(image="/i", repo="/r", scratch="/s/k1")
     args = _render_sbatch(
         "faberon:exp-1",
@@ -98,7 +98,7 @@ def test_render_sbatch_with_container():
         container=spec,
     )
     assert args[-2] == "--wrap"
-    assert args[-1] == _render_script(["python", "train.py"], sandbox=True)
+    assert args[-1] == _render_script(["python", "train.py"], drop_network=True)
     assert args[1:7] == [
         "--parsable",
         "--account=minerva",

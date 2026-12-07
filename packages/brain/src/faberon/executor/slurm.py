@@ -44,7 +44,7 @@ _FAILED_STATES = {
 
 @dataclasses.dataclass(frozen=True)
 class ContainerSpec:
-    """What a job needs to run sandboxed: the image plus the two bind mounts."""
+    """What a job needs to run in a container: the image plus the bind mounts."""
 
     image: str
     repo: str
@@ -52,12 +52,12 @@ class ContainerSpec:
     readonly_mounts: tuple[str, ...] = ()
 
 
-def _render_script(command: Sequence[str], *, sandbox: bool = False) -> str:
+def _render_script(command: Sequence[str], *, drop_network: bool = False) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
     quoted = " ".join(shlex.quote(a) for a in command)
-    if sandbox:
+    if drop_network:
         # Drop the job into an empty network namespace before its command runs.
         script += "exec unshare -n " + quoted + "\n"
     else:
@@ -109,10 +109,10 @@ def _render_sbatch(
     ]
     if output is not None:
         args.append(f"--output={output}")
-    sandbox = container is not None
-    if sandbox:
+    drop_network = container is not None
+    if drop_network:
         args += _render_container_args(container, gpus=gpus)
-    script = _render_script(command, sandbox=sandbox)
+    script = _render_script(command, drop_network=drop_network)
     args += ["--wrap", script]
     return args
 
