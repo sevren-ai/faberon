@@ -203,6 +203,8 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
     (enroot uses the host network there).
     """
     from_image, runs, copies = _parse_containerfile(containerfile)
+    env = dict(env)
+    env["NVIDIA_VISIBLE_DEVICES"] = "void"
     output.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="faberon-image-"))
     build_name = f"faberon-build-{uuid.uuid4().hex[:8]}"

@@ -109,12 +109,14 @@ class _Recorder:
         create_artifacts: bool = True,
     ):
         self.argv: list[list[str]] = []
+        self.kwargs: list[dict] = []
         self.fail_on = fail_on
         self.create_artifacts = create_artifacts
         self.data_path = data_path
 
     def __call__(self, args, **kwargs):
         self.argv.append(list(args))
+        self.kwargs.append(kwargs)
         rc = 1 if self.fail_on is not None and self.fail_on in args else 0
         if rc == 0 and self.create_artifacts and args[0] == "enroot":
             if args[1] == "import":
@@ -152,6 +154,13 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "apt-get update" in starts[0][-1]
     assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in starts[1][-1]
     assert "cp /root/.local/bin/uv /usr/local/bin/uv" in starts[1][-1]
+
+    # CUDA base images fire the NVIDIA hook via their baked env; the build
+    # passes void to disable it on the login node (no nvidia-container-cli).
+    start_envs = [
+        k["env"] for a, k in zip(recorder.argv, recorder.kwargs) if a[1] == "start"
+    ]
+    assert all(e["NVIDIA_VISIBLE_DEVICES"] == "void" for e in start_envs)
 
     # The export renames atomically onto the output path.
     assert len(replaced) == 1
