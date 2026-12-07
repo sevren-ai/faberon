@@ -180,43 +180,23 @@ def repo(tmp_path: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def container_image() -> str:
-    """A small glibc enroot squashfs on a filesystem the compute nodes see.
+    """The deployment container image the tests run against.
 
-    Imports docker://ubuntu:24.04 once into a cache dir under $HOME, which
-    the deployment model assumes is shared with the compute nodes. The
-    import needs enroot and GNU parallel on the login node (user-space
-    installs under ~/.local/bin are honored) plus login-node egress;
-    without them the test skips. The base must be glibc, not musl: the
-    NVIDIA hook mounts host binaries such as nvidia-smi into the
-    container. FABERON_TEST_CONTAINER_IMAGE overrides the path.
+    Resolved like production: FABERON_TEST_CONTAINER_IMAGE override, else
+    the configured-or-default container_image path. When no image exists,
+    skips with the build command: the suite verifies the artifact jobs
+    actually run in, never a stand-in.
     """
     override = os.environ.get("FABERON_TEST_CONTAINER_IMAGE")
     if override:
         return override
-    # Prefer the real deployment image when it exists: what runs is what
-    # gets tested.
-    deployment = Path(config.DEFAULT_CONTAINER_IMAGE).expanduser()
-    if deployment.is_file():
-        return str(deployment)
-    if not shutil.which("enroot"):
-        pytest.skip("no enroot on the login node")
-    path = Path.home() / ".cache" / "faberon-tests" / "ubuntu-24.04.sqsh"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        env["PATH"] = f"{Path.home()}/.local/bin:{env['PATH']}"
-        result = subprocess.run(
-            ["enroot", "import", "-o", str(path), "docker://ubuntu:24.04"],
-            capture_output=True,
-            text=True,
-            env=env,
+    image = Path(config.container_image()).expanduser()
+    if not image.is_file():
+        pytest.skip(
+            f"no container image at {image}: run `faberon image build` "
+            "(or set FABERON_TEST_CONTAINER_IMAGE to a sqsh on the shared fs)"
         )
-        if result.returncode != 0:
-            pytest.skip(
-                "cannot import the test image (no GNU parallel on the login "
-                f"node, or no egress): {result.stderr.strip()}"
-            )
-    return str(path)
+    return str(image)
 
 
 def make_plan(**overrides) -> ResearchPlan:
