@@ -141,6 +141,12 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
             pytest.skip("set FABERON_SLURM_INTEGRATION=1 to run on-cluster Slurm tests")
         if not config.slurm_account():
             pytest.skip("no slurm_account in the config file: run `faberon init`")
+    if "cuda" in item.keywords:
+        if not os.environ.get("FABERON_CUDA_INTEGRATION"):
+            pytest.skip(
+                "set FABERON_CUDA_INTEGRATION=1 to run the CUDA image tests "
+                "(cluster.sh --cuda)"
+            )
     if "llm" in item.keywords:
         try:
             model = config.model()
