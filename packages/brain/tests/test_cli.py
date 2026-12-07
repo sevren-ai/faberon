@@ -429,7 +429,9 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
-    assert data["database_url"] == "postgres://someuser:secret123@localhost:13579/faberon"
+    assert (
+        data["database_url"] == "postgres://someuser:secret123@localhost:13579/faberon"
+    )
     # The password is never shown: the prompt displays the masked URL.
     assert "secret123" not in result.output
     assert "someuser:***@localhost:13579" in result.output

@@ -34,11 +34,13 @@ If you want to change the location of this file, you can set an env var `FABERON
 faberon image build
 ```
 
-Run this instruction from the repo checkout. It builds the job image from the reference [Containerfile](Containerfile) (edit it to your toolchain), converts it for the cluster, and writes `container_image` into the config. `faberon init` offers to run it for you; re-run it whenever the Containerfile changes.
+Run this instruction from the repo checkout. It builds the job image from the reference [Containerfile](Containerfile) (edit it to your toolchain) with docker, podman, or enroot, converts it for the cluster, and writes `container_image` into the config. `faberon init` offers to run it for you; re-run it whenever the Containerfile changes.
 
 If the machine has no image builder, the command prints a build-elsewhere recipe; the moving parts are explained in [internals.md](internals.md).
 
-Jobs inside the container run with no network, so everything the experiment needs at runtime must be installed at build time. Large, slow-changing data (datasets, weights) is better given to the plan as `readonly_mounts` under a `readonly_root`. 
+Jobs inside the container run with no network, so everything the experiment needs at runtime must be installed at build time. Large, slow-changing data (datasets, weights) is better given to the plan as `readonly_mounts` under a `readonly_root`.
+
+For the full build routes, rebuild procedure, and container troubleshooting, see [internals.md](internals.md).
 
 ### Provider keys
 
