@@ -6,11 +6,11 @@ Faberon keeps its settings in one config file, written by the setup wizard.
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It then writes `~/.config/faberon/config.toml` with mode `0600`. Re-run `faberon init` after every upgrade to keep the configuration up-to-date.
+The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It also writes a default command allowlist (see below).  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
 
-The wizard requires a running Postgres. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
+Re-run `faberon init` after every upgrade to keep the configuration up-to-date. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
 
-If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
+Note that the wizard does not prompt for every single setting, and sometimes records defaults. Edit the config file directly to change any value.
 
 ### Settings
 
@@ -26,6 +26,32 @@ If you want to change the location of this file, you can set an env var `FABERON
 | `api_token` | Bearer token guarding the API. |
 | `database_url` | Postgres connection URL. |
 | `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
+| `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and never overwrites an existing table; edit the `[[command_allowlist]]` entries directly. |
+
+### Command allowlist
+
+The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program:
+
+```toml
+[[command_allowlist]]
+program = "python3"
+flags = ["-I", "-O", "-u"]
+value_flags = ["-X", "-W"]
+
+[[command_allowlist]]
+program = "uv"
+subcommands = ["run"]
+value_flags = ["--python"]
+inner_command = true
+```
+
+- `subcommands` restricts the first argument (uv: only `run`; cargo: only `build`, `run`, `test`).
+- `flags` are boolean switches, matched as exact tokens.
+- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`).
+- `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
+- `inner_command` (uv) validates the rest of the command line against this same allowlist.
+
+Anything not listed is rejected: unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`, `make -j4`; write `make -j 4`). Changes take effect on the next campaign creation; no restart is needed.
 
 
 ### Provider keys

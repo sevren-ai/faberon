@@ -16,7 +16,7 @@ Setup wizard. Generates the API token, asks for the LLM model and the experiment
 faberon serve [--no-recover]
 ```
 
-Starts the API server, binding to the `host` and `port` from the config file. The executor comes from the config's `executor` key, defaulting to `slurm` when `sbatch` is on `PATH` and to `local` otherwise. At startup it checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
+Starts the API server, binding to the `host` and `port` from the config file. At startup it checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
 
 - `--no-recover`: do not resume pending workflows at startup. Use it to break a crash loop, then act on campaigns one by one with `faberon resume` or `faberon cancel` (see [troubleshooting.md](troubleshooting.md)).
 

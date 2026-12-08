@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { FaberonClient } from "../api/client.js";
-import type { CampaignCreated, ResearchPlan } from "../api/types.js";
+import type { CampaignCreated, ResearchPlanInput } from "../api/types.js";
 import { confirmedByHuman } from "./confirm.js";
 
 /**
@@ -30,7 +30,7 @@ function truncateText(text: string): string {
  * Render the plan for the confirm dialog: the full JSON, with a long
  * goal truncated.
  */
-export function formatPlanForConfirm(plan: ResearchPlan): string {
+export function formatPlanForConfirm(plan: ResearchPlanInput): string {
   return JSON.stringify(
     {
       ...plan,
@@ -41,15 +41,36 @@ export function formatPlanForConfirm(plan: ResearchPlan): string {
   );
 }
 
+const commandSchema = Type.Union([
+  Type.Object({
+    program: Type.String({
+      description:
+        "Program to run, on the brain's command allowlist " +
+        "(default: python, python3, uv, bash, sh, make, cargo, node, " +
+        "Rscript, julia, ruby, perl).",
+      minLength: 1,
+    }),
+    args: Type.Array(Type.String(), {
+      description:
+        "Arguments for the program, e.g. ['train.py']. Only allowlisted " +
+        "flags are accepted; interpreters must name a script in the repo.",
+      default: [],
+    }),
+  }),
+  Type.String({
+    description:
+      "Command as a plain string, e.g. 'python3 train.py'. " +
+      "The brain splits it shell-style.",
+    minLength: 1,
+  }),
+]);
+
 export const planSchema = Type.Object({
   goal: Type.String({
     description: "What the campaign tries to achieve.",
     minLength: 1,
   }),
-  command: Type.String({
-    description: "Training command each experiment runs.",
-    minLength: 1,
-  }),
+  command: commandSchema,
   target_file: Type.String({
     description:
       "Path of the file the proposer edits, relative to the repo root, " +
@@ -121,7 +142,7 @@ export function createCampaignTool(client: FaberonClient) {
     annotations: {},
     executionMode: "sequential",
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const plan: ResearchPlan = {
+      const plan: ResearchPlanInput = {
         max_concurrency: 1,
         gpus: 1,
         ...params.plan,

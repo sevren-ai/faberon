@@ -14,6 +14,8 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal, overload
 
+from .schema.plan import ProgramPolicy
+
 _DEFAULT_CONFIG_PATH = Path("~/.config/faberon/config.toml").expanduser()
 
 # Built-in defaults for `faberon init`
@@ -23,6 +25,94 @@ DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
 DEFAULT_EXP_ROOT = os.path.expanduser("~")
+# One entry per program a plan's command may use; the fields mirror
+# schema.plan.ProgramPolicy. Anything not listed here is rejected.
+DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
+    {
+        "program": "python",
+        "flags": ["-I", "-O", "-OO", "-B", "-u", "-s", "-S", "-E", "-q"],
+        "value_flags": ["-X", "-W"],
+    },
+    {
+        "program": "python3",
+        "flags": ["-I", "-O", "-OO", "-B", "-u", "-s", "-S", "-E", "-q"],
+        "value_flags": ["-X", "-W"],
+    },
+    {
+        "program": "uv",
+        "subcommands": ["run"],
+        "flags": [
+            "--no-sync",
+            "--locked",
+            "--frozen",
+            "--isolated",
+            "--no-project",
+            "--active",
+        ],
+        "value_flags": ["--python"],
+        "inner_command": True,
+    },
+    {"program": "bash", "flags": ["-x", "-e", "-u"], "value_flags": ["-o"]},
+    {"program": "sh", "flags": ["-x", "-e", "-u"], "value_flags": ["-o"]},
+    {
+        "program": "make",
+        "flags": ["-s", "-k", "-B", "-n"],
+        "value_flags": ["-j"],
+        "needs_script": False,
+    },
+    {
+        "program": "cargo",
+        "subcommands": ["build", "run", "test"],
+        "flags": [
+            "--release",
+            "-r",
+            "--offline",
+            "--locked",
+            "--frozen",
+            "--keep-going",
+            "--all-features",
+            "--no-default-features",
+            "--verbose",
+            "-v",
+            "--quiet",
+            "-q",
+        ],
+        "value_flags": [
+            "--bin",
+            "--package",
+            "-p",
+            "--features",
+            "-F",
+            "--profile",
+            "--jobs",
+            "-j",
+        ],
+        "needs_script": False,
+    },
+    {
+        "program": "node",
+        "flags": ["--no-warnings"],
+        "value_flags": ["--max-old-space-size"],
+    },
+    {
+        "program": "Rscript",
+        "flags": [
+            "--vanilla",
+            "--no-save",
+            "--no-restore",
+            "--no-environ",
+            "--quiet",
+            "--slave",
+        ],
+    },
+    {
+        "program": "julia",
+        "flags": ["-q", "--quiet", "-O0", "-O1", "-O2", "-O3"],
+        "value_flags": ["-t", "--threads", "-p", "--procs"],
+    },
+    {"program": "ruby", "flags": ["-w", "-W0", "-W1", "-W2", "-d"]},
+    {"program": "perl", "flags": ["-w", "-T"]},
+]
 
 
 class ConfigError(RuntimeError):
@@ -89,6 +179,12 @@ def state_dir() -> str:
 def exp_root() -> str:
     """The directory campaign repos must live under."""
     return _get("experiment_root", raise_on_none=True)
+
+
+def command_allowlist() -> list[ProgramPolicy]:
+    """The per-program policy a plan's command must satisfy."""
+    raw = _get("command_allowlist", raise_on_none=True)
+    return [ProgramPolicy.model_validate(entry) for entry in raw]
 
 
 @overload
@@ -166,13 +262,31 @@ def _toml_value(value: Any) -> str:
         return json.dumps(value)
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value)
     return str(value)
 
 
 def write(path: Path, values: dict[str, Any], env: dict[str, str]) -> None:
     """Write the config file atomically, private to the user (mode 0600)."""
     lines = ["# Written by `faberon init`"]
-    lines += [f"{key} = {_toml_value(value)}" for key, value in values.items()]
+    # List-of-dict values become TOML array-of-tables, which must come
+    # after the bare key/value lines to stay valid TOML.
+    tables: list[tuple[str, list[dict[str, Any]]]] = []
+    for key, value in values.items():
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(v, dict) for v in value)
+        ):
+            tables.append((key, value))
+        else:
+            lines.append(f"{key} = {_toml_value(value)}")
+    for key, entries in tables:
+        for entry in entries:
+            lines.append("")
+            lines.append(f"[[{key}]]")
+            lines += [f"{k} = {_toml_value(v)}" for k, v in entry.items()]
     if env:
         lines += ["", "[env]"] + [
             f"{key} = {json.dumps(value)}" for key, value in env.items()

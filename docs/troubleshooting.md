@@ -6,6 +6,12 @@ Procedures for when a running Faberon misbehaves.
 
 Campaigns are confined to experiment repos under `experiment_root`, a config setting prompted by `faberon init` that defaults to your home directory. Either move the repo under that root, or widen the root to the parent of your experiment repos (edit the config file or re-run `faberon init`). Then create the campaign again.
 
+## Campaign creation fails: `must run a script that exists in the repo` or `flag ... is not allowed`
+
+A plan's `command` is checked against the `[[command_allowlist]]` tables in the config file at creation. Interpreters (`python`, `bash`, `node`, and friends) must name a script that exists in the repo, committed before creation: Faberon runs committed code, so every experiment stays a git commit. The same error fires when the script path is wrong: a typo, a missing file, or a path outside the repo.
+
+Anything not on the allowlist is rejected: inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`; `make -j4`, which must be written `make -j 4`). Move the code into a script file in the repo and point the command at it. To allow a flag a campaign legitimately needs (for example `python -X dev`), add it to the program's `[[command_allowlist]]` entry in the config file; the change takes effect on the next campaign creation, no restart needed.
+
 ## `faberon init` cannot connect, but Postgres is running
 
 On a no-sudo (login node) install, `FABERON_PG_URL` in `~/.config/faberon/postgres.env` may be missing the database password. 

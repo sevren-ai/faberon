@@ -18,7 +18,7 @@ from dbos import DBOS, DBOSConfig
 from faberon import config as faberon_config
 from faberon.executor.slurm import SlurmExecutor
 from faberon.ledger import Ledger
-from faberon.schema import EventType
+from faberon.schema import Command, EventType
 from faberon.workflow import ExperimentSetup, Runtime
 
 pytestmark = [pytest.mark.postgres, pytest.mark.slurm]
@@ -47,7 +47,8 @@ def test_experiment_on_slurm(dbos, tmp_path):
     """One experiment runs on Slurm end to end: submit, poll, parse, judge, record."""
     # The job prints the metric to stdout, which lands in the job log at
     # {repo}/.faberon/{submission_key}.out; the workflow parses it from there.
-    command = "echo 'val_bpb: 1.10'"
+    (tmp_path / "train.py").write_text("print('val_bpb: 1.10')\n")
+    command = Command(program="python3", args=["train.py"])
     submission_key = f"slurm-{uuid.uuid4().hex}"
     account = faberon_config.slurm_account()
     assert account is not None

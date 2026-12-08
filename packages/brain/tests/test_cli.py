@@ -12,11 +12,7 @@ from typer.testing import CliRunner
 
 import faberon
 from faberon import cli
-from faberon.api.app import (
-    GRACEFUL_SHUTDOWN_TIMEOUT,
-    create_app_local,
-    create_app_slurm,
-)
+from faberon.api.app import GRACEFUL_SHUTDOWN_TIMEOUT, create_app_local
 from faberon.ledger import NewerSchemaError, SchemaError
 from faberon.schema import EventType
 
@@ -26,7 +22,7 @@ CAMPAIGN_ID = str(uuid.uuid4())
 
 _PLAN = {
     "goal": "Beat val_bpb baseline.",
-    "command": "echo hello",
+    "command": {"program": "python3", "args": ["train.py"]},
     "target_file": "train.py",
     "metric": "val_bpb",
     "baseline": 1.42,
@@ -156,6 +152,9 @@ _SERVE_CONFIG = (
     'experiment_root = "/tmp"\n'
 )
 
+# Table syntax must come last: keys after it would land inside the table.
+_SERVE_ALLOWLIST = '[[command_allowlist]]\nprogram = "python"\n'
+
 # Executor-agnostic serve behavior runs against both executors.
 _SERVE_LOCAL = 'executor = "local"\n'
 _SERVE_SLURM = (
@@ -168,7 +167,7 @@ def _serve_setup(
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
-    config_file.write_text(_SERVE_CONFIG + extra_config)
+    config_file.write_text(_SERVE_CONFIG + extra_config + _SERVE_ALLOWLIST)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
@@ -225,47 +224,31 @@ def test_serve_prints_settings(
     )
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "missing configuration: experiment_root, host, port" in result.output
+    assert "missing configuration: executor, experiment_root" in result.output
 
 
-@pytest.mark.sbatch
-def test_serve_defaults_to_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """With sbatch on PATH, serve picks the Slurm executor."""
-    captured = _serve_setup(
-        tmp_path,
-        monkeypatch,
-        'api_token = "tok"\nslurm_account = "acct"\nslurm_gpus = 2\n',
-    )
+def test_serve_requires_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """No executor in the config: serve refuses instead of guessing one."""
+    _serve_setup(tmp_path, monkeypatch)
     result = runner.invoke(cli.app, ["serve"])
-    assert result.exit_code == 0
-    assert captured["args"][0].func is create_app_slurm
-    assert "executor: slurm" in result.output
+    assert result.exit_code == 2
+    assert "missing configuration: executor" in result.output
+    assert "faberon init" in result.output
 
 
-@pytest.mark.sbatch
 def test_serve_slurm_requires_token_and_account(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
     """The Slurm executor needs api_token and slurm_account in the config."""
-    _serve_setup(tmp_path, monkeypatch)
+    _serve_setup(tmp_path, monkeypatch, 'executor = "slurm"\n')
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
     assert "api_token" in result.output
     assert "slurm_account" in result.output
 
 
-@pytest.mark.no_sbatch
-def test_serve_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Without sbatch on PATH, serve picks the local executor."""
-    captured = _serve_setup(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["serve"])
-    assert result.exit_code == 0
-    assert captured["args"][0].func is create_app_local
-    assert "executor: local" in result.output
-
-
 def test_serve_executor_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The config file's executor wins over autodetection."""
+    """The executor comes from the config file."""
     captured = _serve_setup(tmp_path, monkeypatch, 'executor = "local"\n')
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 0
@@ -298,6 +281,7 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
+        + _SERVE_ALLOWLIST
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"
@@ -335,8 +319,7 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
         'export FABERON_PG_PREFIX="/x"\n'
         'export FABERON_PG_URL="postgres://landso:secret123@localhost:54329/faberon"\n'
     )
-    # Postgres URL (default from postgres.env), model, executor, repo root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["database_url"] == "postgres://landso:secret123@localhost:54329/faberon"
@@ -348,8 +331,7 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
 def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A provider without a credential prompt gets a note, not silence."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n\n")
     assert result.exit_code == 0
     assert "add the credentials needed for 'anthropic'" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -360,9 +342,8 @@ def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """init writes a complete config file and never echoes the API key."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, OpenRouter key, executor, repo root.
     result = runner.invoke(
-        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n"
+        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n\n"
     )
     assert result.exit_code == 0
     # The key is never echoed to the terminal.
@@ -378,7 +359,9 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["port"] == 8000
     assert data["proposer_timeout"] == 600.0
     assert data["state_dir"].endswith(".local/share/faberon")
+    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
     assert data["experiment_root"] == cli.config.DEFAULT_EXP_ROOT
+    assert "inspected/edited manually" in result.output
     assert "faberon serve" in result.output
 
 
@@ -386,9 +369,7 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """With sbatch present, init defaults to Slurm and asks for the account."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: slurm), account,
-    # GPUs (default), repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "slurm"
@@ -403,12 +384,25 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch, init defaults to the local executor."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor (default: local), repo root.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
     assert "slurm_account" not in data
+
+
+def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Re-running init never overwrites an operator's command_allowlist."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
+    assert "inspected/edited manually" in result.output
 
 
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -416,7 +410,6 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file = _init_env(tmp_path, monkeypatch)
     repos = tmp_path / "repos"
     repos.mkdir()
-    # Postgres URL (default), model, executor, experiment root.
     result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
@@ -426,7 +419,6 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A missing directory is rejected and the prompt retries."""
     config_file = _init_env(tmp_path, monkeypatch)
-    # Postgres URL (default), model, executor, experiment root (typo, then fix).
     result = runner.invoke(
         cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
     )
@@ -440,7 +432,6 @@ def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The prompt accepts ~ and stores the resolved absolute path."""
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
-    # Postgres URL (default), model, executor, experiment root.
     result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
@@ -453,8 +444,7 @@ def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file.write_text(
         'api_token = "keep-me"\nmodel = "test-model"\nexecutor = "local"\n'
     )
-    # Postgres URL, model, executor, repo root: all defaults kept.
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
     assert "filled in new settings: host, port" in result.output
@@ -477,8 +467,7 @@ def test_init_creates_missing_database(tmp_path, monkeypatch: pytest.MonkeyPatch
         probed["err"] = None
 
     monkeypatch.setattr(cli, "_create_db", fake_create)
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     assert calls == ["postgres:///faberon"]
     assert "creating database" in result.output
@@ -490,7 +479,6 @@ def test_init_requires_running_postgres(tmp_path, monkeypatch: pytest.MonkeyPatc
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "_probe_db", lambda url: "connection refused")
     monkeypatch.setattr(cli, "_is_server_up", lambda url: "connection refused")
-    # Postgres URL (default); init exits before further prompts.
     result = runner.invoke(cli.app, ["init"], input="\n")
     assert result.exit_code == 2
     assert "cannot connect to Postgres" in result.output
@@ -574,10 +562,22 @@ def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch
         "_ensure_schema",
         lambda url, migrate=False: calls.append(migrate) or None,
     )
-    # Postgres URL (default), model, executor, repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
     assert calls == [True]
+
+
+def test_init_missing_required_setting(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A prompted setting the wizard never sets is caught before writing."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli, "_PROMPTED_SETTINGS", [*cli._PROMPTED_SETTINGS, "ghost_setting"]
+    )
+    # The wizard completes; the end-of-init check fires before the write.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    assert result.exit_code == 2
+    assert "init did not set ghost_setting" in result.output
+    assert not config_file.exists()
 
 
 def test_serve_fails_on_schema_mismatch(tmp_path, monkeypatch: pytest.MonkeyPatch):

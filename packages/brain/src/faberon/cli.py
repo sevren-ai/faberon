@@ -25,13 +25,30 @@ from .schema import Event, ResearchPlan
 
 _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
 
-# Settings init always writes
-_INIT_DEFAULTS = {
+# Settings init writes without prompting
+_UNPROMPTED_SETTINGS = {
     "host": config.DEFAULT_HOST,
     "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
+    "command_allowlist": config.DEFAULT_COMMAND_ALLOWLIST,
 }
+
+# Settings init asks about
+_PROMPTED_SETTINGS = [
+    "database_url",
+    "model",
+    "executor",
+    "experiment_root",
+]
+
+
+def _required_settings(executor_name: str | None) -> list[str]:
+    """Every key that should be in the config."""
+    required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
+    if executor_name == "slurm":
+        required += ["api_token", "slurm_account", "slurm_gpus"]
+    return required
 
 
 def _print_chat_install_guidance() -> None:
@@ -120,10 +137,7 @@ def serve(
         False, "--no-recover", help="Do not resume pending workflows at startup."
     ),
 ) -> None:
-    """Start the Faberon server, using the config file written by `faberon init`.
-
-    The executor defaults to `slurm` when 'sbatch' is on PATH, else `local`.
-    """
+    """Start the Faberon server, using the config file written by `faberon init`."""
     # Lazy loads to avoid startup costs for other commands.
     import uvicorn
 
@@ -142,16 +156,13 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
-    if name is None:
-        name = "slurm" if shutil.which("sbatch") else "local"
-    required = ["database_url", "model", "experiment_root", *_INIT_DEFAULTS]
-    if name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus"]
+    required = _required_settings(name)
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
+    name = settings["executor"]
     db_url = settings["database_url"]
     if err := _probe_db(db_url):
         echo(f"cannot connect to Postgres at {_redact(db_url)}: {err}", err=True)
@@ -336,6 +347,8 @@ def init() -> None:
 
     Requires a running Postgres.
     Generates the API token and records the model and executor settings.
+    Writes a default command allowlist when the config has none, and never
+    overwrites an existing one.
     Verifies the database schema, migrating it to this Faberon version
     when needed.
     """
@@ -446,8 +459,10 @@ def init() -> None:
             "executor": executor,
         }
     )
-    added = [key for key in _INIT_DEFAULTS if key not in existing]
-    for key, default in _INIT_DEFAULTS.items():
+    added = []
+    for key, default in _UNPROMPTED_SETTINGS.items():
+        if key not in existing:
+            added.append(key)
         values[key] = existing.get(key) or default
     if existing and added:
         echo(f"filled in new settings: {', '.join(added)}")
@@ -474,8 +489,18 @@ def init() -> None:
         echo(f"{root} does not exist; enter an existing directory")
     values["experiment_root"] = str(root)
 
+    # The wizard must have set everything serve requires
+    missing = [key for key in _required_settings(executor) if not values.get(key)]
+    if missing:
+        echo(f"internal error: init did not set {', '.join(missing)}", err=True)
+        raise typer.Exit(code=2)
+
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+    echo(
+        "the command_allowlist tables in this file define which programs and "
+        "flags a campaign may run, and can be inspected/edited manually."
+    )
     echo("start the server with: faberon serve")
 
 

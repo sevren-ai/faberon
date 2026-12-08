@@ -25,7 +25,12 @@ from ..executor.slurm import SlurmExecutor
 from ..ledger import Ledger
 from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_branch
 from ..schema.events import Actor, Event, EventType
-from ..schema.plan import ResearchPlan, read_target_text, resolve_target_in_repo
+from ..schema.plan import (
+    ResearchPlan,
+    check_command,
+    read_target_text,
+    resolve_target_in_repo,
+)
 from ..workflow import (
     AgentProposer,
     CampaignRunner,
@@ -194,6 +199,12 @@ def _launch_campaign(
     # The target must be a text file.
     try:
         read_target_text(repo_path, plan.target_file)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    # The command must satisfy the operator's command allowlist.
+    try:
+        check_command(repo_path, plan.command, config.command_allowlist())
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 

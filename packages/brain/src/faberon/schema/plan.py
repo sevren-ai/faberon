@@ -1,9 +1,10 @@
 """Research plan: the typed rulebook a campaign is governed by (external model)"""
 
 import re
+import shlex
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .constants import MIN_PROSE_LENGTH
 
@@ -11,11 +12,45 @@ from .constants import MIN_PROSE_LENGTH
 _METRIC_NAME_RE = re.compile(r"[A-Za-z0-9_.:/-]+")
 
 
+class Command(BaseModel):
+    """What one experiment job runs: a program and its arguments."""
+
+    program: str = Field(min_length=1)
+    args: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_string(cls, value: object) -> object:
+        """A bare string is split shell-style into program and args."""
+        if isinstance(value, str):
+            try:
+                parts = shlex.split(value)
+            except ValueError as e:
+                raise ValueError(f"command is not splittable: {e}") from e
+            if not parts:
+                raise ValueError("command must not be empty")
+            return {"program": parts[0], "args": parts[1:]}
+        return value
+
+    @field_validator("program")
+    @classmethod
+    def _program_is_a_bare_name(cls, value: str) -> str:
+        """A path would name an executable directly, bypassing the allowlist."""
+        if "/" in value:
+            raise ValueError("program must be a bare name, not a path")
+        return value
+
+    @property
+    def argv(self) -> list[str]:
+        """The command as an argument vector."""
+        return [self.program, *self.args]
+
+
 class ResearchPlan(BaseModel):
     """Typed research plan accepted by the Faberon brain."""
 
     goal: str = Field(min_length=MIN_PROSE_LENGTH)
-    command: str = Field(min_length=1)
+    command: Command
     target_file: str = Field(min_length=1)
     metric: str = Field(min_length=1)
     baseline: float
@@ -35,6 +70,106 @@ class ResearchPlan(BaseModel):
                 "spaces or additional comments are not allowed"
             )
         return value
+
+
+class ProgramPolicy(BaseModel):
+    """What a plan's command may do with one program.
+    Anything not listed is rejected at campaign creation.
+
+    ``subcommands`` restrict the first argument (e.g. only ``run`` for ``uv``)
+    ``flags`` are boolean switches matched as exact tokens
+    ``value_flags`` additionally consume the next token
+    With ``needs_script`` the first positional must resolve to a file inside the repo
+    With ``inner_command`` (``uv run``) the remaining args are recursively validated
+    """
+
+    program: str = Field(min_length=1)
+    subcommands: list[str] = Field(default_factory=list)
+    flags: list[str] = Field(default_factory=list)
+    value_flags: list[str] = Field(default_factory=list)
+    needs_script: bool = True
+    inner_command: bool = False
+
+
+def _require_repo_script(repo: Path, program: str, script: str) -> None:
+    resolved = (repo / script).resolve()
+    if not resolved.is_relative_to(repo) or not resolved.is_file():
+        raise ValueError(
+            f"{program} must run a script that exists in the repo; "
+            "inline code is not allowed"
+        )
+
+
+def check_command(
+    repo_path: str, command: Command, policies: list[ProgramPolicy]
+) -> None:
+    """A command must satisfy the operator's allowlist entry for its program.
+
+    Unknown programs, unknown subcommands, unknown flags, and scripts outside
+    the repo are all rejected: anything not explicitly allowed is denied.
+    """
+    policy = next((p for p in policies if p.program == command.program), None)
+    if policy is None:
+        raise ValueError(
+            f"program {command.program!r} is not on the command allowlist: "
+            "add a command_allowlist entry for it in the config file"
+        )
+    args = list(command.args)
+    if policy.subcommands:
+        if not args or args[0] not in policy.subcommands:
+            allowed = ", ".join(policy.subcommands)
+            raise ValueError(
+                f"{command.program} allows only these subcommands: {allowed}"
+            )
+        args = args[1:]
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            index += 1
+            break
+        if token.startswith("-") and token != "-":
+            name, sep, _ = token.partition("=")
+            if not sep and name in policy.flags:
+                index += 1
+                continue
+            if name in policy.value_flags:
+                if sep:
+                    index += 1
+                elif index + 1 < len(args):
+                    index += 2  # the value is data, passed through unchecked
+                else:
+                    raise ValueError(
+                        f"flag {token!r} for {command.program} needs a value"
+                    )
+                continue
+            raise ValueError(
+                f"flag {token!r} is not allowed for {command.program!r}: allow "
+                "it in the program's command_allowlist entry (inline code "
+                "flags like -c are rejected by default)"
+            )
+        break
+    rest = args[index:]
+    if policy.inner_command:
+        if not rest:
+            raise ValueError(f"{command.program} needs a command to run")
+        inner = Command(program=rest[0], args=rest[1:])
+        if any(p.program == inner.program for p in policies):
+            check_command(repo_path, inner, policies)
+        else:
+            # Not a known program: it must be a script in the repo,
+            # for example `uv run train.py`.
+            repo = Path(repo_path).resolve()
+            _require_repo_script(repo, inner.program, inner.program)
+        return
+    if policy.needs_script:
+        if not rest:
+            raise ValueError(
+                f"{command.program} must run a script that exists in the repo"
+            )
+        repo = Path(repo_path).resolve()
+        _require_repo_script(repo, command.program, rest[0])
+    # Arguments past the script (or after `--`) belong to the script itself.
 
 
 def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:

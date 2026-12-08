@@ -10,6 +10,7 @@ minute-scale sleeps.
 import json
 import logging
 import os
+import shlex
 import time
 import uuid
 
@@ -33,7 +34,7 @@ def _make_executor(state_dir, **kwargs) -> LocalExecutor:
 
 def _request(command: str, key: str, *, walltime: int = 5) -> SubmitRequest:
     return SubmitRequest(
-        command=command,
+        argv=shlex.split(command),
         submission_key=key,
         walltime=walltime,
         output_path=f"/tmp/faberon-test-{key}.out",
@@ -115,7 +116,7 @@ def test_log_file_is_owner_only(executor: LocalExecutor, tmp_path):
     """The job log and its parent dir are not world-readable on a shared host."""
     out = tmp_path / "logs" / "job.out"
     request = SubmitRequest(
-        command="echo secret",
+        argv=["echo", "secret"],
         submission_key=_key(),
         walltime=5,
         output_path=str(out),
@@ -147,7 +148,7 @@ def test_output_file(executor: LocalExecutor, tmp_path):
     key = _key()
     out = tmp_path / "repo" / ".faberon" / f"{key}.out"
     request = SubmitRequest(
-        command="echo val_bpb: 1.10",
+        argv=["echo", "val_bpb: 1.10"],
         submission_key=key,
         walltime=5,
         output_path=str(out),
@@ -166,7 +167,7 @@ def test_runs_in_cwd(executor: LocalExecutor, tmp_path):
     (repo / "train.py").write_text("print('val_bpb: 1.0')\n")
     out = tmp_path / "job.out"
     request = SubmitRequest(
-        command="python3 train.py",
+        argv=["python3", "train.py"],
         submission_key=_key(),
         walltime=5,
         output_path=str(out),
