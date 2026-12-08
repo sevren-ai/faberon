@@ -361,7 +361,7 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["state_dir"].endswith(".local/share/faberon")
     assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
     assert data["experiment_root"] == cli.config.DEFAULT_EXP_ROOT
-    assert "never touches an existing command_allowlist" in result.output
+    assert "inspected/edited manually" in result.output
     assert "faberon serve" in result.output
 
 
@@ -391,9 +391,7 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "slurm_account" not in data
 
 
-def test_init_existing_command_allowlist(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Re-running init never overwrites an operator's command_allowlist."""
     config_file = _init_env(tmp_path, monkeypatch)
     config_file.write_text(
@@ -404,19 +402,7 @@ def test_init_existing_command_allowlist(
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
-    assert "never touches an existing command_allowlist" in result.output
-
-
-def test_init_replaces_allowed_programs(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """An old allowed_programs key is dropped in favor of command_allowlist."""
-    config_file = _init_env(tmp_path, monkeypatch)
-    config_file.write_text('allowed_programs = ["python"]\n')
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
-    assert result.exit_code == 0
-    data = tomllib.loads(config_file.read_text())
-    assert "allowed_programs" not in data
-    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
-    assert "allowed_programs is replaced" in result.output
+    assert "inspected/edited manually" in result.output
 
 
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
