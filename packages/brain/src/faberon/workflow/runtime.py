@@ -9,8 +9,18 @@ from dbos import DBOS
 from ..executor import Executor, JobInfo, JobState, SubmitRequest, SubmitResult
 from ..ledger import Ledger
 from ..schema.events import Actor, Event, EventType
+from ..schema.plan import Command
 from .models import ExperimentResult, ExperimentSetup
 from .tree import ensure_exclude
+
+
+def _normalize_setup(setup: ExperimentSetup) -> ExperimentSetup:
+    """Replace a bare-string command with its validated structured form."""
+    if isinstance(setup.command, str):
+        return setup.model_copy(
+            update={"command": Command.model_validate(setup.command)}
+        )
+    return setup
 
 
 @DBOS.dbos_class()
@@ -95,6 +105,7 @@ class Runtime:
     @DBOS.workflow()
     def run_experiment(self, setup: ExperimentSetup) -> ExperimentResult:
         """Run one experiment durably: submit, poll, parse, judge, record."""
+        setup = _normalize_setup(setup)
         submitted = self.submit_step(
             setup.command.argv,
             setup.submission_key,

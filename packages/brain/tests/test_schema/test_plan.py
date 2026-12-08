@@ -54,6 +54,17 @@ def test_command_string_split():
     assert plan.command.argv == ["uv", "run", "train.py"]
 
 
+def test_command_model_accepts_string():
+    """Command itself validates a bare string."""
+    command = Command.model_validate("uv run train.py")
+    assert command.program == "uv"
+    assert command.args == ["run", "train.py"]
+    with pytest.raises(ValidationError, match="empty"):
+        Command.model_validate("  ")
+    with pytest.raises(ValidationError, match="splittable"):
+        Command.model_validate("echo 'oops")
+
+
 def test_command_string_quoting():
     """Quoted segments survive as single args."""
     plan = _minimal_plan(command='bash train.sh "a b"')

@@ -4,7 +4,7 @@ import re
 import shlex
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .constants import MIN_PROSE_LENGTH
 
@@ -17,6 +17,20 @@ class Command(BaseModel):
 
     program: str = Field(min_length=1)
     args: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_string(cls, value: object) -> object:
+        """A bare string is split shell-style into program and args."""
+        if isinstance(value, str):
+            try:
+                parts = shlex.split(value)
+            except ValueError as e:
+                raise ValueError(f"command is not splittable: {e}") from e
+            if not parts:
+                raise ValueError("command must not be empty")
+            return {"program": parts[0], "args": parts[1:]}
+        return value
 
     @field_validator("program")
     @classmethod
@@ -45,20 +59,6 @@ class ResearchPlan(BaseModel):
     max_concurrency: int = Field(default=1, ge=1)
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
-
-    @field_validator("command", mode="before")
-    @classmethod
-    def _command_from_string(cls, value: object) -> object:
-        """A bare string is split shell-style into program and args."""
-        if isinstance(value, str):
-            try:
-                parts = shlex.split(value)
-            except ValueError as e:
-                raise ValueError(f"command is not splittable: {e}") from e
-            if not parts:
-                raise ValueError("command must not be empty")
-            return {"program": parts[0], "args": parts[1:]}
-        return value
 
     @field_validator("metric")
     @classmethod
