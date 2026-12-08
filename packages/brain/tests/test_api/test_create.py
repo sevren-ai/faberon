@@ -107,12 +107,24 @@ def test_command_string(api: ApiFixture):
 
 
 def test_command_inline_code(api: ApiFixture):
-    """Inline code (-c) is rejected: the command must run a repo script."""
+    """Inline code (-c) is rejected: the flag is not on the allowlist."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
     body["plan"]["command"] = {"program": "python", "args": ["-c", "print(1)"]}
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
-    assert "exists in the repo" in response.json()["detail"]
+    assert "not allowed for 'python'" in response.json()["detail"]
+
+
+def test_command_clustered_inline_flag(api: ApiFixture):
+    """A clustered flag (-Ic) smuggling inline code past the check is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {
+        "program": "python",
+        "args": ["-Ic", "print(1)", "train.py"],
+    }
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not allowed" in response.json()["detail"]
 
 
 def test_command_missing_script(api: ApiFixture):

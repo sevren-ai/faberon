@@ -3,13 +3,18 @@
 import pytest
 from pydantic import ValidationError
 
+from faberon import config as faberon_config
 from faberon.schema import (
     MIN_PROSE_LENGTH,
     Command,
     ResearchPlan,
     resolve_target_in_repo,
 )
-from faberon.schema.plan import check_command_script
+from faberon.schema.plan import ProgramPolicy, check_command
+
+_POLICIES = [
+    ProgramPolicy.model_validate(e) for e in faberon_config.DEFAULT_COMMAND_ALLOWLIST
+]
 
 
 def _minimal_plan(**overrides) -> ResearchPlan:
@@ -84,62 +89,169 @@ def _repo_with_scripts(tmp_path):
     (tmp_path / "train.sh").write_text("echo val_bpb: 1.0\n")
     (tmp_path / "train.js").write_text("console.log('val_bpb: 1.0')\n")
     (tmp_path / "train.R").write_text("cat('val_bpb: 1.0')\n")
+    (tmp_path / "train.jl").write_text('println("val_bpb: 1.0")\n')
     (tmp_path / "config.yaml").write_text("epochs: 3\n")
     return str(tmp_path)
 
 
 def test_command_with_repo_script(tmp_path):
-    """A script runner may carry flags before and after the repo script."""
+    """Interpreters run a repo script; flags precede it, its args follow."""
     repo = _repo_with_scripts(tmp_path)
-    check_command_script(
+    check_command(
         repo,
         Command(program="python", args=["-X", "utf8", "train.py", "-c", "config.yaml"]),
+        _POLICIES,
     )
-    check_command_script(repo, Command(program="bash", args=["-x", "train.sh"]))
-    check_command_script(repo, Command(program="uv", args=["run", "train.py"]))
-    check_command_script(repo, Command(program="node", args=["train.js"]))
-    check_command_script(repo, Command(program="Rscript", args=["train.R"]))
+    check_command(repo, Command(program="bash", args=["-x", "train.sh"]), _POLICIES)
+    check_command(repo, Command(program="uv", args=["run", "train.py"]), _POLICIES)
+    check_command(
+        repo, Command(program="uv", args=["run", "python3", "train.py"]), _POLICIES
+    )
+    check_command(repo, Command(program="node", args=["train.js"]), _POLICIES)
+    check_command(repo, Command(program="Rscript", args=["train.R"]), _POLICIES)
+
+
+def test_command_value_flags(tmp_path):
+    """Value flags take the next token or an = suffix; clustered forms fail."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command(
+        repo, Command(program="julia", args=["-t", "4", "train.jl"]), _POLICIES
+    )
+    check_command(
+        repo, Command(program="julia", args=["--threads=4", "train.jl"]), _POLICIES
+    )
+    check_command(
+        repo,
+        Command(program="node", args=["--max-old-space-size=8192", "train.js"]),
+        _POLICIES,
+    )
+    check_command(repo, Command(program="make", args=["-j", "4", "train"]), _POLICIES)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="make", args=["-j4", "train"]), _POLICIES)
 
 
 def test_command_inline_code(tmp_path):
-    """Inline code evocations are rejected."""
+    """Inline code evocations are rejected, including clustered flags."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="python", args=["-c", "print(1)"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="python", args=["-Ic", "print(1)", "train.py"]),
+            _POLICIES,
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="uv", args=["run", "python", "-c", "1"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="node", args=["-e", "console.log(1)"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="node", args=["--eval=console.log(1)"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="ruby", args=["-e", "puts 1"]), _POLICIES)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="perl", args=["-e", "print 1"]), _POLICIES)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="julia", args=["-e", "println(1)"]), _POLICIES
+        )
+
+
+def test_command_module_execution_rejected(tmp_path):
+    """-m runs code from outside the repo: not on the default allowlist."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="python", args=["-m", "train"]), _POLICIES)
+
+
+def test_command_uv_with_rejected(tmp_path):
+    """uv run --with fetches and runs arbitrary packages: rejected."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="uv", args=["run", "--with", "requests", "train.py"]),
+            _POLICIES,
+        )
+
+
+def test_command_uv_subcommands(tmp_path):
+    """Only `uv run` is allowed; other subcommands and bare scripts are not."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="subcommands"):
+        check_command(
+            repo, Command(program="uv", args=["pip", "install", "x"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="subcommands"):
+        check_command(repo, Command(program="uv", args=["train.py"]), _POLICIES)
+
+
+def test_command_uv_script_must_exist(tmp_path):
+    """`uv run` on a script that is not in the repo is rejected."""
     repo = _repo_with_scripts(tmp_path)
     with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="python", args=["-c", "print(1)"]))
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(
-            repo, Command(program="python", args=["-c", "print(1)", "config.yaml"])
+        check_command(
+            repo, Command(program="uv", args=["run", "missing.py"]), _POLICIES
         )
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(
-            repo, Command(program="uv", args=["run", "python", "-c", "1"])
+
+
+def test_command_cargo(tmp_path):
+    """cargo build/run/test take allowlisted flags; --config is rejected."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command(repo, Command(program="cargo", args=["run", "--release"]), _POLICIES)
+    check_command(
+        repo,
+        Command(
+            program="cargo", args=["build", "--bin", "trainer", "--features", "gpu"]
+        ),
+        _POLICIES,
+    )
+    check_command(
+        repo, Command(program="cargo", args=["test", "--", "--nocapture"]), _POLICIES
+    )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="cargo", args=["run", "--config", "x=1"]), _POLICIES
         )
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(
-            repo, Command(program="node", args=["-e", "console.log(1)"])
+    with pytest.raises(ValueError, match="subcommands"):
+        check_command(
+            repo, Command(program="cargo", args=["install", "evil"]), _POLICIES
         )
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="ruby", args=["-e", "puts 1"]))
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="perl", args=["-e", "print 1"]))
-    with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="julia", args=["-e", "println(1)"]))
+
+
+def test_command_unknown_program(tmp_path):
+    """Programs without an allowlist entry are rejected."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="command allowlist"):
+        check_command(
+            repo, Command(program="curl", args=["https://x.test/s.sh"]), _POLICIES
+        )
+
+
+def test_command_custom_policy(tmp_path):
+    """Operators extend the allowlist with their own entries."""
+    repo = _repo_with_scripts(tmp_path)
+    policies = [ProgramPolicy(program="greet", flags=["--loud"], needs_script=False)]
+    check_command(repo, Command(program="greet", args=["--loud", "world"]), policies)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="greet", args=["--quiet"]), policies)
 
 
 def test_command_outside_and_missing(tmp_path):
     """A script outside the repo, or a missing one, is not a repo script."""
     repo = _repo_with_scripts(tmp_path)
     with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="python", args=["/etc/evil.py"]))
+        check_command(repo, Command(program="python", args=["/etc/evil.py"]), _POLICIES)
     with pytest.raises(ValueError, match="exists in the repo"):
-        check_command_script(repo, Command(program="python", args=["missing.py"]))
-
-
-def test_command_carveout_programs(tmp_path):
-    """Non-script-runners pass unchecked: make, and operator additions."""
-    repo = _repo_with_scripts(tmp_path)
-    check_command_script(repo, Command(program="make", args=["-j4", "train"]))
-    check_command_script(repo, Command(program="cargo", args=["run", "--release"]))
+        check_command(repo, Command(program="python", args=["missing.py"]), _POLICIES)
 
 
 def test_plan_goal_min_length():

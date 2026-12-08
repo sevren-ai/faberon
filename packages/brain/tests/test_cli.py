@@ -150,8 +150,10 @@ _SERVE_CONFIG = (
     "proposer_timeout = 600\n"
     'state_dir = "/tmp/faberon-test-state"\n'
     'experiment_root = "/tmp"\n'
-    'allowed_programs = ["python"]\n'
 )
+
+# Table syntax must come last: keys after it would land inside the table.
+_SERVE_ALLOWLIST = '[[command_allowlist]]\nprogram = "python"\n'
 
 # Executor-agnostic serve behavior runs against both executors.
 _SERVE_LOCAL = 'executor = "local"\n'
@@ -165,7 +167,7 @@ def _serve_setup(
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
-    config_file.write_text(_SERVE_CONFIG + extra_config)
+    config_file.write_text(_SERVE_CONFIG + extra_config + _SERVE_ALLOWLIST)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
@@ -222,10 +224,7 @@ def test_serve_prints_settings(
     )
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert (
-        "missing configuration: executor, allowed_programs, experiment_root"
-        in result.output
-    )
+    assert "missing configuration: executor, experiment_root" in result.output
 
 
 def test_serve_requires_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -282,6 +281,7 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
+        + _SERVE_ALLOWLIST
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"
@@ -359,20 +359,9 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["port"] == 8000
     assert data["proposer_timeout"] == 600.0
     assert data["state_dir"].endswith(".local/share/faberon")
-    assert data["allowed_programs"] == [
-        "python",
-        "python3",
-        "uv",
-        "bash",
-        "make",
-        "cargo",
-        "node",
-        "Rscript",
-        "julia",
-        "ruby",
-        "perl",
-    ]
+    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
     assert data["experiment_root"] == cli.config.DEFAULT_EXP_ROOT
+    assert "never touches an existing command_allowlist" in result.output
     assert "faberon serve" in result.output
 
 
@@ -402,27 +391,32 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "slurm_account" not in data
 
 
-def test_init_programs(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The allowlist prompt parses a comma-separated answer."""
+def test_init_existing_command_allowlist(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """Re-running init never overwrites an operator's command_allowlist."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(
-        cli.app, ["init"], input="\ntest-model\nlocal\npython, uv,bash\n\n"
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
     )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
-    assert data["allowed_programs"] == ["python", "uv", "bash"]
+    assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
+    assert "never touches an existing command_allowlist" in result.output
 
 
-def test_init_programs_empty(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """An allowlist of only separators is rejected and the prompt retries."""
+def test_init_replaces_allowed_programs(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """An old allowed_programs key is dropped in favor of command_allowlist."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(
-        cli.app, ["init"], input="\ntest-model\nlocal\n, ,\npython\n\n"
-    )
+    config_file.write_text('allowed_programs = ["python"]\n')
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
     assert result.exit_code == 0
-    assert "allow at least one program" in result.output
     data = tomllib.loads(config_file.read_text())
-    assert data["allowed_programs"] == ["python"]
+    assert "allowed_programs" not in data
+    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
+    assert "allowed_programs is replaced" in result.output
 
 
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -430,7 +424,7 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file = _init_env(tmp_path, monkeypatch)
     repos = tmp_path / "repos"
     repos.mkdir()
-    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n\n{repos}\n")
+    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(repos.resolve())
@@ -440,7 +434,7 @@ def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A missing directory is rejected and the prompt retries."""
     config_file = _init_env(tmp_path, monkeypatch)
     result = runner.invoke(
-        cli.app, ["init"], input=f"\ntest-model\nlocal\n\n/srv/repos\n{tmp_path}\n"
+        cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
     )
     assert result.exit_code == 0
     assert "does not exist" in result.output
@@ -452,7 +446,7 @@ def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The prompt accepts ~ and stores the resolved absolute path."""
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n~\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(tmp_path.resolve())

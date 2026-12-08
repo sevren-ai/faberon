@@ -27,7 +27,7 @@ from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_b
 from ..schema.events import Actor, Event, EventType
 from ..schema.plan import (
     ResearchPlan,
-    check_command_script,
+    check_command,
     read_target_text,
     resolve_target_in_repo,
 )
@@ -173,16 +173,6 @@ def _launch_campaign(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # The command may only invoke allowlisted programs.
-    if plan.command.program not in config.allowed_programs():
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"program {plan.command.program!r} is not on the allowlist: "
-                f"add it to allowed_programs in {config.config_path()}"
-            ),
-        )
-
     # A plan may not request more GPUs per job than the deployment allows.
     if max_gpus is not None and plan.gpus > max_gpus:
         raise HTTPException(
@@ -212,9 +202,9 @@ def _launch_campaign(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # The command must run a script that exists in the repo.
+    # The command must satisfy the operator's command allowlist.
     try:
-        check_command_script(repo_path, plan.command)
+        check_command(repo_path, plan.command, config.command_allowlist())
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 

@@ -45,15 +45,15 @@ const commandSchema = Type.Union([
   Type.Object({
     program: Type.String({
       description:
-        "Program to run, on the brain's allowlist " +
-        "(default: python, python3, uv, bash, make, cargo, node, " +
+        "Program to run, on the brain's command allowlist " +
+        "(default: python, python3, uv, bash, sh, make, cargo, node, " +
         "Rscript, julia, ruby, perl).",
       minLength: 1,
     }),
     args: Type.Array(Type.String(), {
       description:
-        "Arguments for the program, e.g. ['train.py']. " +
-        "Script runners must name a script in the repo.",
+        "Arguments for the program, e.g. ['train.py']. Only allowlisted " +
+        "flags are accepted; interpreters must name a script in the repo.",
       default: [],
     }),
   }),

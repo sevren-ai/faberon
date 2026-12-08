@@ -87,7 +87,7 @@ def pytest_configure() -> None:
         "port": config.DEFAULT_PORT,
         "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
         "state_dir": config.DEFAULT_STATE_DIR,
-        "allowed_programs": list(config.DEFAULT_ALLOWED_PROGRAMS),
+        "command_allowlist": [dict(e) for e in config.DEFAULT_COMMAND_ALLOWLIST],
     }
     for key, default in completing.items():
         values[key] = real.get(key) or default

@@ -72,45 +72,104 @@ class ResearchPlan(BaseModel):
         return value
 
 
-# Programs that execute a script file, with the flags that supply code
-# inline instead.
-_INLINE_FLAGS = {
-    "python": {"-c"},
-    "python3": {"-c"},
-    "uv": {"-c"},
-    "bash": {"-c"},
-    "sh": {"-c"},
-    "node": {"-e", "--eval"},
-    "Rscript": {"-e"},
-    "julia": {"-e", "-E", "--eval"},
-    "ruby": {"-e"},
-    "perl": {"-e", "-E"},
-}
-_SCRIPT_RUNNERS = frozenset(_INLINE_FLAGS)
+class ProgramPolicy(BaseModel):
+    """What a plan's command may do with one program.
+    Anything not listed is rejected at campaign creation.
 
-
-def check_command_script(repo_path: str, command: Command) -> None:
-    """Script runners must execute a script that exists inside the repo.
-
-    The script is the first argument that is an existing file in the repo.
-    An inline-code flag (``-c``, ``-e``) before it means the code never
-    touches the repo: rejected. Programs not known as script runners pass
-    unchecked.
+    ``subcommands`` restrict the first argument (e.g. only ``run`` for ``uv``)
+    ``flags`` are boolean switches matched as exact tokens
+    ``value_flags`` additionally consume the next token
+    With ``needs_script`` the first positional must resolve to a file inside the repo
+    With ``inner_command`` (``uv run``) the remaining args are recursively validated
     """
-    if command.program not in _SCRIPT_RUNNERS:
-        return
-    repo = Path(repo_path).resolve()
-    inline = _INLINE_FLAGS[command.program]
-    for arg in command.args:
-        resolved = (repo / arg).resolve()
-        if resolved.is_relative_to(repo) and resolved.is_file():
-            return
-        if arg in inline:
+
+    program: str = Field(min_length=1)
+    subcommands: list[str] = Field(default_factory=list)
+    flags: list[str] = Field(default_factory=list)
+    value_flags: list[str] = Field(default_factory=list)
+    needs_script: bool = True
+    inner_command: bool = False
+
+
+def _require_repo_script(repo: Path, program: str, script: str) -> None:
+    resolved = (repo / script).resolve()
+    if not resolved.is_relative_to(repo) or not resolved.is_file():
+        raise ValueError(
+            f"{program} must run a script that exists in the repo; "
+            "inline code is not allowed"
+        )
+
+
+def check_command(
+    repo_path: str, command: Command, policies: list[ProgramPolicy]
+) -> None:
+    """A command must satisfy the operator's allowlist entry for its program.
+
+    Unknown programs, unknown subcommands, unknown flags, and scripts outside
+    the repo are all rejected: anything not explicitly allowed is denied.
+    """
+    policy = next((p for p in policies if p.program == command.program), None)
+    if policy is None:
+        raise ValueError(
+            f"program {command.program!r} is not on the command allowlist: "
+            "add a command_allowlist entry for it in the config file"
+        )
+    args = list(command.args)
+    if policy.subcommands:
+        if not args or args[0] not in policy.subcommands:
+            allowed = ", ".join(policy.subcommands)
+            raise ValueError(
+                f"{command.program} allows only these subcommands: {allowed}"
+            )
+        args = args[1:]
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            index += 1
             break
-    raise ValueError(
-        f"{command.program} must run a script that exists in the repo; "
-        "inline code (for example -c) is not allowed"
-    )
+        if token.startswith("-") and token != "-":
+            name, sep, _ = token.partition("=")
+            if not sep and name in policy.flags:
+                index += 1
+                continue
+            if name in policy.value_flags:
+                if sep:
+                    index += 1
+                elif index + 1 < len(args):
+                    index += 2  # the value is data, passed through unchecked
+                else:
+                    raise ValueError(
+                        f"flag {token!r} for {command.program} needs a value"
+                    )
+                continue
+            raise ValueError(
+                f"flag {token!r} is not allowed for {command.program!r}: allow "
+                "it in the program's command_allowlist entry (inline code "
+                "flags like -c are rejected by default)"
+            )
+        break
+    rest = args[index:]
+    if policy.inner_command:
+        if not rest:
+            raise ValueError(f"{command.program} needs a command to run")
+        inner = Command(program=rest[0], args=rest[1:])
+        if any(p.program == inner.program for p in policies):
+            check_command(repo_path, inner, policies)
+        else:
+            # Not a known program: it must be a script in the repo,
+            # for example `uv run train.py`.
+            repo = Path(repo_path).resolve()
+            _require_repo_script(repo, inner.program, inner.program)
+        return
+    if policy.needs_script:
+        if not rest:
+            raise ValueError(
+                f"{command.program} must run a script that exists in the repo"
+            )
+        repo = Path(repo_path).resolve()
+        _require_repo_script(repo, command.program, rest[0])
+    # Arguments past the script (or after `--`) belong to the script itself.
 
 
 def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:

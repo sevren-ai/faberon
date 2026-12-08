@@ -31,6 +31,7 @@ _UNPROMPTED_SETTINGS = {
     "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
+    "command_allowlist": config.DEFAULT_COMMAND_ALLOWLIST,
 }
 
 # Settings init asks about
@@ -38,7 +39,6 @@ _PROMPTED_SETTINGS = [
     "database_url",
     "model",
     "executor",
-    "allowed_programs",
     "experiment_root",
 ]
 
@@ -346,8 +346,9 @@ def init() -> None:
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
-    Generates the API token and records the model, executor, and program
-    allowlist settings.
+    Generates the API token and records the model and executor settings.
+    Writes a default command allowlist when the config has none, and never
+    overwrites an existing one.
     Verifies the database schema, migrating it to this Faberon version
     when needed.
     """
@@ -478,20 +479,6 @@ def init() -> None:
         values.pop("slurm_gpus", None)
 
     while True:
-        programs_default = ", ".join(
-            existing.get("allowed_programs") or config.DEFAULT_ALLOWED_PROGRAMS
-        )
-        programs_answer = typer.prompt(
-            "Programs a plan's command may invoke (comma-separated)",
-            default=programs_default,
-        )
-        programs = [p.strip() for p in programs_answer.split(",") if p.strip()]
-        if programs:
-            break
-        echo("allow at least one program", err=True)
-    values["allowed_programs"] = programs
-
-    while True:
         root_input = typer.prompt(
             "Experiment repo root (campaigns may only use repos under it)",
             default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
@@ -510,6 +497,10 @@ def init() -> None:
 
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+    echo(
+        "the command_allowlist tables in this file define which programs and "
+        "flags a campaign may run, and can be inspected/edited manually."
+    )
     echo("start the server with: faberon serve")
 
 
