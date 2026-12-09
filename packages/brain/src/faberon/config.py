@@ -104,11 +104,6 @@ def api_token(raise_on_none: bool = False) -> str | None:
     return _get("api_token", raise_on_none=raise_on_none)
 
 
-def executor() -> str | None:
-    """Which executor runs jobs; None means autodetect."""
-    return _get("executor")
-
-
 @overload
 def slurm_account(raise_on_none: Literal[True]) -> str: ...
 
