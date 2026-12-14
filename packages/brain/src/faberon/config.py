@@ -49,7 +49,6 @@ DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
             "--no-project",
             "--active",
         ],
-        "value_flags": ["--python"],
         "inner_command": True,
     },
     {"program": "bash", "flags": ["-x", "-e", "-u"], "value_flags": ["-o"]},

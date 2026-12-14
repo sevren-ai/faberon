@@ -194,6 +194,17 @@ def test_command_uv_with_rejected(tmp_path):
         )
 
 
+def test_command_uv_python(tmp_path):
+    """uv run --python names an interpreter to execute: not on the allowlist."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="uv", args=["run", "--python", "/tmp/evil", "train.py"]),
+            _POLICIES,
+        )
+
+
 def test_command_uv_subcommands(tmp_path):
     """Only `uv run` is allowed; other subcommands and bare scripts are not."""
     repo = _repo_with_scripts(tmp_path)

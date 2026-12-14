@@ -41,13 +41,12 @@ value_flags = ["-X", "-W"]
 [[command_allowlist]]
 program = "uv"
 subcommands = ["run"]
-value_flags = ["--python"]
 inner_command = true
 ```
 
 - `subcommands` restricts the first argument (uv: only `run`; cargo: only `build`, `run`, `test`).
 - `flags` are boolean switches, matched as exact tokens.
-- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`).
+- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). Values pass through unchecked, so list only flags whose value is data. A value that names an executable or a file, like uv's `--python`, lets a plan run code outside the repo.
 - `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
 - `inner_command` (uv) validates the rest of the command line against this same allowlist.
 
