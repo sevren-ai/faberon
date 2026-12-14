@@ -125,11 +125,12 @@ def _require_repo_script(repo: Path, program: str, script: str) -> None:
 
 def check_command(
     repo_path: str, command: Command, policies: list[ProgramPolicy]
-) -> None:
+) -> list[str]:
     """A command must satisfy the operator's allowlist entry for its program.
 
     Unknown programs, unknown subcommands, unknown flags, and scripts outside
     the repo are all rejected: anything not explicitly allowed is denied.
+    Returns the repo-relative script paths the command runs.
     """
     policy = next((p for p in policies if p.program == command.program), None)
     if policy is None:
@@ -193,13 +194,12 @@ def check_command(
             raise ValueError(f"{command.program} needs a command to run")
         if any(p.program == rest[0] for p in policies):
             inner = Command(program=rest[0], args=rest[1:])
-            check_command(repo_path, inner, policies)
-        else:
-            # Not a known program: it must be a script in the repo,
-            # for example `uv run train.py`.
-            repo = Path(repo_path).resolve()
-            _require_repo_script(repo, command.program, rest[0])
-        return
+            return check_command(repo_path, inner, policies)
+        # Not a known program: it must be a script in the repo,
+        # for example `uv run train.py`.
+        repo = Path(repo_path).resolve()
+        _require_repo_script(repo, command.program, rest[0])
+        return [rest[0]]
     if policy.needs_script:
         if not rest:
             raise ValueError(
@@ -207,7 +207,9 @@ def check_command(
             )
         repo = Path(repo_path).resolve()
         _require_repo_script(repo, command.program, rest[0])
-    # Arguments past the script (or after `--`) belong to the script itself.
+        return [rest[0]]
+    # No script: every argument was checked as a flag or positional.
+    return []
 
 
 def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:

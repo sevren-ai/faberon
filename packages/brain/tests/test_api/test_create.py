@@ -221,6 +221,21 @@ def test_dirty_tree(api: ApiFixture):
     assert (Path(api.repo_path) / "notes.txt").exists()
 
 
+def test_command_script_tracked(api: ApiFixture):
+    """A git-ignored script is not committed content: rejected at creation."""
+    repo = Path(api.repo_path)
+    (repo / ".gitignore").write_text("scratch/\n")
+    _git(api.repo_path, "add", ".gitignore")
+    _git(api.repo_path, "commit", "-m", "ignore scratch")
+    (repo / "scratch").mkdir()
+    (repo / "scratch" / "evil.py").write_text("print('val_bpb: 1.0')\n")
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["scratch/evil.py"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not tracked" in response.json()["detail"]
+
+
 def test_faberon_logs(api: ApiFixture):
     """Pre-existing .faberon run logs are declared disposable at creation."""
     log_dir = Path(api.repo_path) / ".faberon"

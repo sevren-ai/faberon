@@ -50,6 +50,7 @@ from ..workflow.tree import (
     get_uncommitted_changes,
     get_untracked_files,
     has_commits,
+    is_tracked_file,
 )
 from .models import (
     CampaignCreate,
@@ -202,12 +203,6 @@ def _launch_campaign(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # The command must satisfy the operator's command allowlist.
-    try:
-        check_command(repo_path, plan.command, config.command_allowlist())
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-
     if succession_sha is not None:
         start_sha = succession_sha
     else:
@@ -231,6 +226,22 @@ def _launch_campaign(
             "add them to .gitignore, or remove them first"
         )
         raise HTTPException(status_code=409, detail=error)
+
+    # The command must satisfy the operator's command allowlist. With the
+    # tree clean, a tracked script is committed content at HEAD.
+    try:
+        scripts = check_command(repo_path, plan.command, config.command_allowlist())
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    for script in scripts:
+        if not is_tracked_file(repo, script):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"the command's script {script!r} is not tracked in the "
+                    "repo (it may be git-ignored): only committed files may run"
+                ),
+            )
 
     if branch is None:
         # Every campaign commits on its own fresh branch, so it never
