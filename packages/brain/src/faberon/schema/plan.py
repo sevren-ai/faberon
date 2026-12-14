@@ -19,6 +19,10 @@ def _require_bare_name(value: str) -> str:
     return value
 
 
+def _looks_like_flag(token: str) -> bool:
+    return token.startswith("-") and token != "-"
+
+
 class Command(BaseModel):
     """What one experiment job runs: a program and its arguments."""
 
@@ -83,7 +87,8 @@ class ProgramPolicy(BaseModel):
 
     ``subcommands`` restrict the first argument (e.g. only ``run`` for ``uv``)
     ``flags`` are boolean switches matched as exact tokens
-    ``value_flags`` additionally consume the next token
+    ``value_flags`` additionally consume the next token, which must not look
+    like a flag itself
     With ``needs_script`` the first positional must resolve to a file inside
     the repo; later tokens belong to the script and are unchecked
     Without ``needs_script`` (make, cargo) flags are valid anywhere in argv,
@@ -147,7 +152,7 @@ def check_command(
         if token == "--":
             index += 1
             break
-        if token.startswith("-") and token != "-":
+        if _looks_like_flag(token):
             name, sep, _ = token.partition("=")
             if not sep and name in policy.flags:
                 index += 1
@@ -155,7 +160,7 @@ def check_command(
             if name in policy.value_flags:
                 if sep:
                     index += 1
-                elif index + 1 < len(args):
+                elif index + 1 < len(args) and not _looks_like_flag(args[index + 1]):
                     index += 2  # the value is data, passed through unchecked
                 else:
                     raise ValueError(
