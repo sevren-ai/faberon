@@ -30,7 +30,7 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 
 ### Command allowlist
 
-The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program:
+The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program. Anything not listed is rejected; changes take effect on the next campaign creation, no restart needed.
 
 ```toml
 [[command_allowlist]]
@@ -46,14 +46,12 @@ inner_command = true
 
 - `subcommands` restricts the first argument (uv: only `run`; cargo: only `build`, `run`, `test`).
 - `flags` are boolean switches, matched as exact tokens.
-- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). The next-token form must not look like a flag (`make -j --eval=...` is rejected as make would parse `--eval` itself), and for programs without a script it must not contain `=` either. Values pass through unchecked, so list only flags whose value is data. A value that names an executable or a file, like uv's `--python`, lets a plan run code outside the repo.
+- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). Values pass through unchecked: list only flags whose value is data, never an executable or a path.
 - `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
 - `inner_command` (uv) validates the rest of the command line against this same allowlist.
-- `allow_ddash` (default true) lets `--` end checking so the rest goes to the callee (cargo test). The default make entry sets it false: make still parses variable assignments after `--`.
+- `allow_ddash` (default true) lets `--` end checking so the rest goes to the callee.
 
-Checking follows each program's own parsing. Interpreters are checked only up to the script; its arguments pass through. Programs without a script (make, cargo) accept flags anywhere on the command line, so every token is checked and bare tokens pass as positionals (make targets, cargo test filters). Positionals must not contain `=`: `make X:=...` is a variable assignment, which make expands as makefile code at parse time.
-
-Anything not listed is rejected: unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`, `make -j4`; write `make -j 4`). Changes take effect on the next campaign creation; no restart is needed.
+The checking rules behind these keys (what counts as a flag, a positional, or a script, and the make and uv edge cases) live in [command-allowlist.md](command-allowlist.md).
 
 When `faberon init` writes the default tables it also records `command_allowlist_stamp`, a hash of the shipped defaults. When a later Faberon ships different defaults, `faberon serve` refuses to start until you run `faberon init` once: init prints the differences between your tables and the new defaults, offers to replace them with the current defaults if they match a shipped default set untouched (y/N), and stamps them as reviewed either way. `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
 

@@ -194,7 +194,7 @@ Every change to the defaults ships its companions in the same PR:
 
 - Append the stamp of the previous `DEFAULT_COMMAND_ALLOWLIST` to `COMMAND_ALLOWLIST_HISTORY`: print `COMMAND_ALLOWLIST_STAMP` before saving your edit (`uv run python -c "from faberon.config import COMMAND_ALLOWLIST_STAMP; print(COMMAND_ALLOWLIST_STAMP)"` from `packages/brain/`). Init matches pristine tables against the history to offer a replacement of the defaults.
 - Widening (a new program or flag) grants new capability to existing deployments as well as new ones: call it out in the release notes.
-- Changing the policy semantics (`ProgramPolicy` fields, the checking rules in `schema/plan.py`) also means updating `docs/configure-faberon.md`.
+- Changing the policy semantics (`ProgramPolicy` fields, the checking rules in `schema/plan.py`) also means updating `docs/command-allowlist.md` and the key reference in `docs/configure-faberon.md`.
 
 ## GitHub Actions
 
