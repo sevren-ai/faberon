@@ -92,7 +92,8 @@ class ProgramPolicy(BaseModel):
     With ``needs_script`` the first positional must resolve to a file inside
     the repo; later tokens belong to the script and are unchecked
     Without ``needs_script`` (make, cargo) flags are valid anywhere in argv,
-    so every token is checked and bare tokens pass as positionals
+    so every token is checked and bare tokens pass as positionals;
+    positionals containing ``=`` (variable assignments) are rejected
     With ``inner_command`` (``uv run``) the remaining args are recursively validated
     ``--`` always ends checking: what follows is passed through to the callee
     """
@@ -173,6 +174,14 @@ def check_command(
                 "flags like -c are rejected by default)"
             )
         if scan_all:
+            if "=" in token:
+                # make expands VAR=... positionals as makefile code at parse
+                # time; targets never contain '=' in practice.
+                raise ValueError(
+                    f"positional {token!r} is not allowed for "
+                    f"{command.program!r}: variable assignments can be "
+                    "expanded as code by the program"
+                )
             index += 1  # a positional: make target, cargo test filter
             continue
         break
