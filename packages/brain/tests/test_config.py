@@ -1,7 +1,10 @@
 """Tests for the persistent config file (faberon.config)."""
 
+import ast
 import os
 import stat
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -134,3 +137,36 @@ def test_write_creates_private_parent(tmp_path):
     config.write(path, {"api_token": "tok"}, {})
     mode = stat.S_IMODE(path.parent.stat().st_mode)
     assert mode == 0o700
+
+
+def _head_default_allowlist() -> list[dict]:
+    """The DEFAULT_COMMAND_ALLOWLIST literal from config.py at HEAD."""
+    root = Path(config.__file__).parents[4]  # the repo root
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", "HEAD:packages/brain/src/faberon/config.py"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        pytest.skip("no git history for config.py")
+    for node in ast.parse(result.stdout).body:
+        name = getattr(getattr(node, "target", None), "id", "")
+        if isinstance(node, ast.AnnAssign) and name == "DEFAULT_COMMAND_ALLOWLIST":
+            return ast.literal_eval(node.value)
+    raise AssertionError("DEFAULT_COMMAND_ALLOWLIST not found in config.py")
+
+
+def test_allowlist_history_covers_previous_defaults():
+    """Editing DEFAULT_COMMAND_ALLOWLIST requires recording the old stamp.
+
+    Compares the working tree against HEAD: catches a forgotten
+    COMMAND_ALLOWLIST_HISTORY entry while iterating; a later edit re-arms it.
+    """
+    previous = _head_default_allowlist()
+    if previous == config.DEFAULT_COMMAND_ALLOWLIST:
+        return
+    stamp = config.command_allowlist_hash(previous)
+    assert stamp in config.COMMAND_ALLOWLIST_HISTORY, (
+        "DEFAULT_COMMAND_ALLOWLIST changed but the previous defaults' stamp "
+        "is missing from COMMAND_ALLOWLIST_HISTORY (see CONTRIBUTING.md)"
+    )
