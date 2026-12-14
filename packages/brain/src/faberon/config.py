@@ -6,6 +6,7 @@ An ``[env]`` table in the file carries provider credentials. The server exports
 these into its process at startup without overwriting variables that are already set.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -112,6 +113,22 @@ DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
     {"program": "ruby", "flags": ["-w", "-W0", "-W1", "-W2", "-d"]},
     {"program": "perl", "flags": ["-w", "-T"]},
 ]
+
+
+def command_allowlist_hash(table: list[dict[str, Any]]) -> str:
+    """The canonical hash of an allowlist table: the drift stamp's scheme."""
+    return hashlib.sha256(json.dumps(table, sort_keys=True).encode()).hexdigest()[:12]
+
+
+# Hash of the shipped defaults. The config's command_allowlist_stamp records
+# which defaults the table was written from or last reviewed against, so
+# later drift is detectable. Any edit to the list changes it.
+COMMAND_ALLOWLIST_STAMP: str = command_allowlist_hash(DEFAULT_COMMAND_ALLOWLIST)
+
+# Stamps of past shipped default sets. When DEFAULT_COMMAND_ALLOWLIST
+# changes, append its stamp from before the edit so init can recognize a
+# pristine table written by an older Faberon and offer to replace it.
+COMMAND_ALLOWLIST_HISTORY: list[str] = []
 
 
 class ConfigError(RuntimeError):

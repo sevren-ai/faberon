@@ -26,7 +26,7 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 | `api_token` | Bearer token guarding the API. |
 | `database_url` | Postgres connection URL. |
 | `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
-| `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and never overwrites an existing table; edit the `[[command_allowlist]]` entries directly. |
+| `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and replaces an existing table only with your consent. Edit the `[[command_allowlist]]` entries directly. |
 
 ### Command allowlist
 
@@ -53,6 +53,8 @@ inner_command = true
 Checking follows each program's own parsing. Interpreters are checked only up to the script; its arguments pass through. Programs without a script (make, cargo) accept flags anywhere on the command line, so every token is checked and bare tokens pass as positionals (make targets, cargo test filters). `--` always ends checking. Make positionals include variable overrides, so `make all SHELL=...` passes: drop make from the allowlist if that is too broad.
 
 Anything not listed is rejected: unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`, `make -j4`; write `make -j 4`). Changes take effect on the next campaign creation; no restart is needed.
+
+When `faberon init` writes the default tables it also records `command_allowlist_stamp`, a hash of the shipped defaults. When a later Faberon ships different defaults, `faberon serve` refuses to start until you run `faberon init` once: init prints the differences between your tables and the new defaults, offers to replace them with the current defaults if they match a shipped default set untouched (y/N), and stamps them as reviewed either way. `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
 
 
 ### Provider keys

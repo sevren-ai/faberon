@@ -186,6 +186,16 @@ Every schema change ships its migration in the same PR:
 - Add a migration test in `tests/test_ledger/`: stamp the old version, migrate, and assert the new code works against the result with its data intact.
 - Call the schema change out in the release's design doc.
 
+## Command allowlist changes
+
+The default allowlist for a plan's `command` lives in `packages/brain/src/faberon/config.py` as `DEFAULT_COMMAND_ALLOWLIST`. `faberon init` copies it into the operator's config file; after that the file owns the table. Changing the defaults directly affects only fresh configs, plus what init offers existing configs on drift; `faberon serve` refuses to start on drift until `faberon init` has reviewed the table.
+
+Every change to the defaults ships its companions in the same PR:
+
+- Append the stamp of the previous `DEFAULT_COMMAND_ALLOWLIST` to `COMMAND_ALLOWLIST_HISTORY`: print `COMMAND_ALLOWLIST_STAMP` before saving your edit (`uv run python -c "from faberon.config import COMMAND_ALLOWLIST_STAMP; print(COMMAND_ALLOWLIST_STAMP)"` from `packages/brain/`). Init matches pristine tables against the history to offer a replacement of the defaults.
+- Widening (a new program or flag) grants new capability to existing deployments as well as new ones: call it out in the release notes.
+- Changing the policy semantics (`ProgramPolicy` fields, the checking rules in `schema/plan.py`) also means updating `docs/configure-faberon.md`.
+
 ## GitHub Actions
 
 - Pin actions to full-length commit SHAs with a version comment (for example `actions/checkout@3d3c42e5... # v7.0.1`), never to moving tags.

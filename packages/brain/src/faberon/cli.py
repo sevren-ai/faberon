@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx2
@@ -183,6 +184,13 @@ def serve(
             err, repair_hint="run `faberon init` to inspect and repair the database"
         )
         raise typer.Exit(code=2)
+    if _allowlist_drift_notes(settings):
+        echo(
+            f"the command_allowlist in {config.config_path()} does not match "
+            "this Faberon's defaults; run `faberon init` to review",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     echo(f"executor: {name}")
     echo(f"database: {_redact(settings['database_url'])}")
     echo(f"model:    {settings['model']}")
@@ -346,14 +354,66 @@ def _print_schema_failure(
         )
 
 
+def _allowlist_drift_notes(settings: dict[str, Any]) -> list[str]:
+    """Drift notes when the config's allowlist does not match the shipped defaults.
+
+    The notes only report the differences; init acts on them (replacement
+    prompt or re-stamp) and serve refuses to start.
+    """
+    table = settings.get("command_allowlist")
+    if not table:
+        return []
+    if settings.get("command_allowlist_stamp") == config.COMMAND_ALLOWLIST_STAMP:
+        return []
+    notes = [
+        "note: the default command_allowlist changed since this config was "
+        "written (or the table was written by hand); differences against "
+        "the current defaults:"
+    ]
+    defaults = {entry["program"]: entry for entry in config.DEFAULT_COMMAND_ALLOWLIST}
+    yours = {entry.get("program", "?"): entry for entry in table}
+    for program in sorted(defaults.keys() | yours.keys()):
+        if program not in yours:
+            notes.append(f"  {program}: only in the current defaults")
+        elif program not in defaults:
+            notes.append(f"  {program}: only in your table")
+        else:
+            for key in sorted(defaults[program].keys() | yours[program].keys()):
+                mine = yours[program].get(key)
+                if mine != defaults[program].get(key):
+                    notes.append(
+                        f"  {program}.{key}: yours {mine!r}, "
+                        f"defaults {defaults[program].get(key)!r}"
+                    )
+    return notes
+
+
+def _is_pristine_allowlist(settings: dict[str, Any]) -> bool:
+    """True when the allowlist matches a known shipped default set, untouched."""
+    table = settings.get("command_allowlist")
+    if not table:
+        return False
+    known = {config.COMMAND_ALLOWLIST_STAMP, *config.COMMAND_ALLOWLIST_HISTORY}
+    return config.command_allowlist_hash(table) in known
+
+
 @app.command("init")
-def init() -> None:
+def init(
+    reset_allowlist: bool = Option(
+        False,
+        "--reset-allowlist",
+        help="Replace the command allowlist with the shipped defaults, "
+        "discarding your tables.",
+    ),
+) -> None:
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
     Generates the API token and records the model and executor settings.
-    Writes a default command allowlist when the config has none, and never
-    overwrites an existing one.
+    Writes a default command allowlist when the config has none. An existing
+    one is kept, unless it matches a known shipped default set and the
+    replacement prompt is accepted; a kept table is stamped as reviewed.
+    --reset-allowlist restores the shipped defaults unconditionally.
     Verifies the database schema, migrating it to this Faberon version
     when needed.
     """
@@ -366,6 +426,27 @@ def init() -> None:
     if existing:
         echo(f"updating existing config at {path}")
     echo("press Enter to accept the proposed default shown in brackets []")
+    if reset_allowlist:
+        # Refilled with the shipped defaults and re-stamped below.
+        existing.pop("command_allowlist", None)
+    drifted = _allowlist_drift_notes(existing)
+    if drifted:
+        echo()
+        for line in drifted:
+            echo(line)
+        if _is_pristine_allowlist(existing):
+            answer = _ask(
+                "Replace your command_allowlist with the current defaults? [y/N]",
+                default="",
+                show_default=False,
+            )
+            if answer.strip().lower().startswith("y"):
+                # Refilled and re-stamped below.
+                del existing["command_allowlist"]
+        if "command_allowlist" in existing:
+            # Kept table: stamp it as reviewed.
+            existing["command_allowlist_stamp"] = config.COMMAND_ALLOWLIST_STAMP
+            echo("keeping your table, stamped as reviewed")
     pg_env = _get_postgres_env()
 
     db_default = (
@@ -468,6 +549,10 @@ def init() -> None:
         if key not in existing:
             added.append(key)
         values[key] = existing.get(key) or default
+    # A freshly written default table is stamped here; an existing table was
+    # stamped as reviewed in the drift check above.
+    if "command_allowlist" not in existing:
+        values["command_allowlist_stamp"] = config.COMMAND_ALLOWLIST_STAMP
     if executor == "slurm":
         values["slurm_account"] = _ask(
             "Slurm account",
@@ -502,15 +587,19 @@ def init() -> None:
     if existing and added:
         echo("filled in new settings:")
         for key in added:
-            echo(f"  {key} = {values[key]}")
+            if key == "command_allowlist":
+                echo(f"  {key}: defaults for {len(values[key])} programs")
+            else:
+                echo(f"  {key} = {values[key]}")
+    echo()
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
-
-    echo()
     echo(
         "the command_allowlist tables in this file define which programs and "
         "flags a campaign may run, and can be inspected/edited manually."
     )
+
+    echo()
     for note in notes:
         echo(note)
     echo("start the server with: faberon serve")

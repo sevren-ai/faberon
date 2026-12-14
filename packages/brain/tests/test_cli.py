@@ -155,6 +155,15 @@ _SERVE_CONFIG = (
 # Table syntax must come last: keys after it would land inside the table.
 _SERVE_ALLOWLIST = '[[command_allowlist]]\nprogram = "python"\n'
 
+
+def _stamped_allowlist() -> str:
+    """The serve allowlist block stamped with the current defaults' hash."""
+    return (
+        f'command_allowlist_stamp = "{cli.config.COMMAND_ALLOWLIST_STAMP}"\n'
+        + _SERVE_ALLOWLIST
+    )
+
+
 # Executor-agnostic serve behavior runs against both executors.
 _SERVE_LOCAL = 'executor = "local"\n'
 _SERVE_SLURM = (
@@ -163,11 +172,12 @@ _SERVE_SLURM = (
 
 
 def _serve_setup(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str = ""
+    tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str = "", *, stamped=True
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
-    config_file.write_text(_SERVE_CONFIG + extra_config + _SERVE_ALLOWLIST)
+    allowlist = _stamped_allowlist() if stamped else _SERVE_ALLOWLIST
+    config_file.write_text(_SERVE_CONFIG + extra_config + allowlist)
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
@@ -191,6 +201,22 @@ def test_serve_graceful_shutdown(
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 0
     assert captured["kwargs"]["timeout_graceful_shutdown"] == GRACEFUL_SHUTDOWN_TIMEOUT
+
+
+def test_serve_allowlist_drift(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve refuses an allowlist whose stamp does not match the defaults."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL, stamped=False)
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "does not match this Faberon's defaults" in result.output
+    assert "faberon init" in result.output
+
+
+def test_serve_allowlist_ok(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A stamped, reviewed allowlist lets serve start."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 0
 
 
 def test_serve_requires_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -281,7 +307,7 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
-        + _SERVE_ALLOWLIST
+        + _stamped_allowlist()
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"
@@ -392,7 +418,7 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Re-running init never overwrites an operator's command_allowlist."""
+    """An operator's edited command_allowlist survives re-init untouched."""
     config_file = _init_env(tmp_path, monkeypatch)
     config_file.write_text(
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
@@ -403,6 +429,149 @@ def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPat
     data = tomllib.loads(config_file.read_text())
     assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
     assert "inspected/edited manually" in result.output
+
+
+def test_init_stamps_fresh_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A fresh default allowlist is stamped; a stamped table stays silent."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "command_allowlist changed" not in result.output
+
+
+def test_init_allowlist_drift_notes(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A table without a matching stamp is kept and stamped as reviewed."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "command_allowlist changed" in result.output
+    assert "python.flags" in result.output
+    assert "uv: only in the current defaults" in result.output
+    assert "stamped as reviewed" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
+
+
+def test_init_allowlist_reviewed_stamp_silences(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A hand-set stamp marking the table reviewed silences the drift note."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    stamp = cli.config.COMMAND_ALLOWLIST_STAMP
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        f'command_allowlist_stamp = "{stamp}"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "command_allowlist changed" not in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist_stamp"] == stamp
+
+
+def test_init_pristine_allowlist_offers_replacement(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A pristine outdated table can be replaced with the current defaults."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    old = [{"program": "python", "flags": ["-I"]}]
+    monkeypatch.setattr(
+        cli.config,
+        "COMMAND_ALLOWLIST_HISTORY",
+        [cli.config.command_allowlist_hash(old)],
+    )
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "Replace your command_allowlist" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
+
+
+def test_init_pristine_allowlist_declined(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Declining the prompt keeps the table but stamps it as reviewed."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    old = [{"program": "python", "flags": ["-I"]}]
+    monkeypatch.setattr(
+        cli.config,
+        "COMMAND_ALLOWLIST_HISTORY",
+        [cli.config.command_allowlist_hash(old)],
+    )
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist"] == old
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
+
+
+def test_init_unstamped_copy_of_defaults_is_pristine(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A hand-written copy of the current defaults is pristine: prompt offered."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    cli.config.write(
+        config_file,
+        {
+            "api_token": "tok",
+            "model": "m",
+            "executor": "local",
+            "command_allowlist": cli.config.DEFAULT_COMMAND_ALLOWLIST,
+        },
+        {},
+    )
+    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "Replace your command_allowlist" in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
+
+
+def test_init_edited_allowlist_gets_no_prompt(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A hand-edited table never gets the replacement prompt."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "greet"\n'
+    )
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "command_allowlist changed" in result.output
+    assert "Replace your command_allowlist" not in result.output
+
+
+def test_init_reset_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """--reset-allowlist restores the shipped defaults on an edited table."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    config_file.write_text(
+        'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
+        '[[command_allowlist]]\nprogram = "greet"\n'
+    )
+    result = runner.invoke(cli.app, ["init", "--reset-allowlist"], input="\n\n\n\n\n")
+    assert result.exit_code == 0
+    assert "Replace your command_allowlist" not in result.output
+    data = tomllib.loads(config_file.read_text())
+    assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
+    assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
 
 
 def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
