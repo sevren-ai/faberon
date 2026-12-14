@@ -170,6 +170,12 @@ def serve(
         raise typer.Exit(code=2)
     name = settings["executor"]
     db_url = settings["database_url"]
+    try:
+        # Validate once at startup
+        config.command_allowlist()
+    except (config.ConfigError, ValidationError) as e:
+        echo(f"invalid command_allowlist in {config.config_path()}: {e}", err=True)
+        raise typer.Exit(code=2) from None
     if err := _probe_db(db_url):
         echo(f"cannot connect to Postgres at {_redact(db_url)}: {err}", err=True)
         echo(

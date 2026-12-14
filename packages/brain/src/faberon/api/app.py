@@ -230,8 +230,9 @@ def _launch_campaign(
 
     # The command must satisfy the operator's command allowlist. With the
     # tree clean, a tracked script is committed content at HEAD.
+    policies = config.command_allowlist()
     try:
-        scripts = check_command(repo_path, plan.command, config.command_allowlist())
+        scripts = check_command(repo_path, plan.command, policies)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     for script in scripts:

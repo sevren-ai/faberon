@@ -219,6 +219,33 @@ def test_serve_allowlist_ok(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert result.exit_code == 0
 
 
+def test_serve_allowlist_invalid(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """serve validates the allowlist at startup instead of failing later on."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    config_file = tmp_path / "config.toml"
+    text = config_file.read_text()
+    config_file.write_text(
+        text.replace('program = "python"', 'program = "python"\nflgas = ["-I"]\n')
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "invalid command_allowlist" in result.output
+    assert "Extra inputs are not permitted" in result.output
+
+
+def test_serve_allowlist_duplicate(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A duplicate allowlist entry fails at startup, not as a 500 later on."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        config_file.read_text() + '[[command_allowlist]]\nprogram = "python"\n'
+    )
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "invalid command_allowlist" in result.output
+    assert "duplicate command_allowlist" in result.output
+
+
 def test_serve_requires_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without the required settings, serve points at `faberon init`."""
     monkeypatch.setenv("FABERON_CONFIG", str(tmp_path / "config.toml"))
