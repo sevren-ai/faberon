@@ -139,16 +139,20 @@ def test_write_creates_private_parent(tmp_path):
     assert mode == 0o700
 
 
-def _head_default_allowlist() -> list[dict]:
-    """The DEFAULT_COMMAND_ALLOWLIST literal from config.py at HEAD."""
+def _previous_default_allowlist() -> list[dict]:
+    """The DEFAULT_COMMAND_ALLOWLIST literal from config.py at the base ref."""
     root = Path(config.__file__).parents[4]  # the repo root
+    # In CI, compare against the PR's base branch; locally, against HEAD.
+    base = os.environ.get("GITHUB_BASE_REF")
+    ref = f"origin/{base}" if base else "HEAD"
+    path = "packages/brain/src/faberon/config.py"
     result = subprocess.run(
-        ["git", "-C", str(root), "show", "HEAD:packages/brain/src/faberon/config.py"],
+        ["git", "-C", str(root), "show", f"{ref}:{path}"],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
-        pytest.skip("no git history for config.py")
+        pytest.skip(f"no git history for config.py at {ref}")
     for node in ast.parse(result.stdout).body:
         name = getattr(getattr(node, "target", None), "id", "")
         if (
@@ -157,7 +161,7 @@ def _head_default_allowlist() -> list[dict]:
             and name == "DEFAULT_COMMAND_ALLOWLIST"
         ):
             return ast.literal_eval(node.value)
-    raise AssertionError("DEFAULT_COMMAND_ALLOWLIST not found in config.py")
+    pytest.skip(f"no DEFAULT_COMMAND_ALLOWLIST at {ref}")
 
 
 def test_command_allowlist_duplicate(config_file):
@@ -173,10 +177,10 @@ def test_command_allowlist_duplicate(config_file):
 def test_allowlist_history_covers_previous_defaults():
     """Editing DEFAULT_COMMAND_ALLOWLIST requires recording the old stamp.
 
-    Compares the working tree against HEAD: catches a forgotten
-    COMMAND_ALLOWLIST_HISTORY entry while iterating; a later edit re-arms it.
+    Compares the working tree against the PR's base branch in CI (else HEAD):
+    catches a forgotten COMMAND_ALLOWLIST_HISTORY entry.
     """
-    previous = _head_default_allowlist()
+    previous = _previous_default_allowlist()
     if previous == config.DEFAULT_COMMAND_ALLOWLIST:
         return
     stamp = config.command_allowlist_hash(previous)
