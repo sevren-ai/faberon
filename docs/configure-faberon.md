@@ -51,6 +51,8 @@ inner_command = true
 - `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
 - `inner_command` (uv) validates the rest of the command line against this same allowlist.
 
+Checking follows each program's own parsing. Interpreters are checked only up to the script; its arguments pass through. Programs without a script (make, cargo) accept flags anywhere on the command line, so every token is checked and bare tokens pass as positionals (make targets, cargo test filters). `--` always ends checking. Make positionals include variable overrides, so `make all SHELL=...` passes: drop make from the allowlist if that is too broad.
+
 Anything not listed is rejected: unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`, `make -j4`; write `make -j 4`). Changes take effect on the next campaign creation; no restart is needed.
 
 
