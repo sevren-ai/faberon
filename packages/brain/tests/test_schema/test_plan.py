@@ -311,6 +311,19 @@ def test_command_uv_outside(tmp_path):
         check_command(repo, Command(program="uv", args=["run", "../x.py"]), _POLICIES)
 
 
+def test_command_uv_bare_name(tmp_path):
+    """`uv run X` with a bare X resolves on PATH, not in the repo: rejected."""
+    repo = _repo_with_scripts(tmp_path)
+    (tmp_path / "foo").write_text("#!/bin/sh\necho hi\n")
+    (tmp_path / "foo.sh").write_text("#!/bin/sh\necho hi\n")
+    with pytest.raises(ValueError, match="PATH"):
+        check_command(repo, Command(program="uv", args=["run", "foo"]), _POLICIES)
+    with pytest.raises(ValueError, match="PATH"):
+        check_command(repo, Command(program="uv", args=["run", "foo.sh"]), _POLICIES)
+    check_command(repo, Command(program="uv", args=["run", "./foo"]), _POLICIES)
+    check_command(repo, Command(program="uv", args=["run", "train.py"]), _POLICIES)
+
+
 def test_policy_program_bare_name():
     """A policy program with a path would never match: rejected at load."""
     with pytest.raises(ValidationError, match="bare name"):

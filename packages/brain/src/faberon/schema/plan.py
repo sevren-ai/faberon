@@ -94,7 +94,9 @@ class ProgramPolicy(BaseModel):
     Without ``needs_script`` (make, cargo) flags are valid anywhere in argv,
     so every token is checked and bare tokens pass as positionals;
     positionals containing ``=`` (variable assignments) are rejected
-    With ``inner_command`` (``uv run``) the remaining args are recursively validated
+    With ``inner_command`` (``uv run``) the remaining args are recursively
+    validated; the script-or-path rule below is calibrated to uv's
+    resolution and is the only shipped user
     ``--`` ends checking only with ``allow_ddash`` (default true); make sets
     it false because variable assignments after ``--`` are still parsed
     """
@@ -207,7 +209,14 @@ def check_command(
             inner = Command(program=rest[0], args=rest[1:])
             return check_command(repo_path, inner, policies)
         # Not a known program: it must be a script in the repo,
-        # for example `uv run train.py`.
+        # for example `uv run train.py`. A bare name without a path
+        # separator or .py suffix would be looked up on PATH, not in the repo.
+        if "/" not in rest[0] and not rest[0].endswith(".py"):
+            raise ValueError(
+                f"{command.program} would look up {rest[0]!r} on PATH, not "
+                "in the repo; use a .py script or an explicit path like "
+                f"./{rest[0]}"
+            )
         repo = Path(repo_path).resolve()
         _require_repo_script(repo, command.program, rest[0])
         return [rest[0]]
