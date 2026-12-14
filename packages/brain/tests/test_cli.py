@@ -470,7 +470,7 @@ def test_init_stamps_fresh_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "command_allowlist changed" not in result.output
 
 
-def test_init_allowlist_drift_notes(tmp_path, monkeypatch: pytest.MonkeyPatch):
+def test_init_allowlist_notes(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A table without a matching stamp is kept and stamped as reviewed."""
     config_file = _init_env(tmp_path, monkeypatch)
     config_file.write_text(

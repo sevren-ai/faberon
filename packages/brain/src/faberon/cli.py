@@ -190,7 +190,7 @@ def serve(
             err, repair_hint="run `faberon init` to inspect and repair the database"
         )
         raise typer.Exit(code=2)
-    if _allowlist_drift_notes(settings):
+    if _compile_allowlist_notes(settings):
         echo(
             f"the command_allowlist in {config.config_path()} does not match "
             "this Faberon's defaults; run `faberon init` to review",
@@ -360,7 +360,7 @@ def _print_schema_failure(
         )
 
 
-def _allowlist_drift_notes(settings: dict[str, Any]) -> list[str]:
+def _compile_allowlist_notes(settings: dict[str, Any]) -> list[str]:
     """Drift notes when the config's allowlist does not match the shipped defaults.
 
     The notes only report the differences; init acts on them (replacement
@@ -435,7 +435,7 @@ def init(
     if reset_allowlist:
         # Refilled with the shipped defaults and re-stamped below.
         existing.pop("command_allowlist", None)
-    drifted = _allowlist_drift_notes(existing)
+    drifted = _compile_allowlist_notes(existing)
     if drifted:
         echo()
         for line in drifted:
