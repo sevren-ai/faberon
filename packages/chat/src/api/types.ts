@@ -8,6 +8,16 @@ export interface Command {
   args: string[];
 }
 
+/** GET /v0/command-allowlist entry: what a plan's command may do with one program. */
+export interface ProgramPolicy {
+  program: string;
+  subcommands: string[];
+  flags: string[];
+  value_flags: string[];
+  needs_script: boolean;
+  inner_command: boolean;
+}
+
 export interface ResearchPlan {
   goal: string;
   command: Command;

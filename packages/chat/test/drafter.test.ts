@@ -3,7 +3,7 @@ import { drafterPrompt } from "../src/drafter.js";
 import { planSchema } from "../src/tools/create-campaign.js";
 
 describe("drafterPrompt", () => {
-  const prompt = drafterPrompt("/home/autoresearch");
+  const prompt = drafterPrompt("/home/autoresearch", null);
 
   it("collects every required field", () => {
     // This test will fail if a new required field is added without updating the drafter

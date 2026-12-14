@@ -27,6 +27,17 @@ from .conftest import ApiFixture, _create_body, _git, _reset_databases
 pytestmark = pytest.mark.postgres
 
 
+def test_get_command_allowlist(api: ApiFixture):
+    """GET /v0/command-allowlist returns the effective policy from the config."""
+    response = api.client.get("/v0/command-allowlist")
+    assert response.status_code == 200
+    by_program = {p["program"]: p for p in response.json()}
+    assert by_program["uv"]["subcommands"] == ["run"]
+    assert by_program["uv"]["inner_command"] is True
+    assert by_program["python"]["needs_script"] is True
+    assert "curl" not in by_program
+
+
 def test_get_campaign(api: ApiFixture):
     """GET /v0/campaigns/{id} returns the campaign with status and stop reason."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)

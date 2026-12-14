@@ -26,6 +26,7 @@ from ..ledger import Ledger
 from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_branch
 from ..schema.events import Actor, Event, EventType
 from ..schema.plan import (
+    ProgramPolicy,
     ResearchPlan,
     check_command,
     read_target_text,
@@ -484,6 +485,11 @@ def _register_routes(app: FastAPI) -> None:
     def list_campaigns() -> list[CampaignInfo]:
         ledger: Ledger = app.state.ledger
         return [get_campaign_info(ledger, c) for c in ledger.list_campaigns()]
+
+    @app.get("/v0/command-allowlist")
+    def get_command_allowlist() -> list[ProgramPolicy]:
+        """The effective command allowlist"""
+        return config.command_allowlist()
 
     @app.post("/v0/campaigns/{campaign_id}/cancel", status_code=202)
     def cancel_campaign(campaign_id: UUID, body: CancelCampaign) -> dict[str, str]:
