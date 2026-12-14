@@ -200,7 +200,16 @@ def exp_root() -> str:
 def command_allowlist() -> list[ProgramPolicy]:
     """The per-program policy a plan's command must satisfy."""
     raw = _get("command_allowlist", raise_on_none=True)
-    return [ProgramPolicy.model_validate(entry) for entry in raw]
+    policies = [ProgramPolicy.model_validate(entry) for entry in raw]
+    seen: set[str] = set()
+    for policy in policies:
+        if policy.program in seen:
+            raise ConfigError(
+                f"duplicate command_allowlist entries for {policy.program!r}: "
+                "merge them into one table per program"
+            )
+        seen.add(policy.program)
+    return policies
 
 
 @overload

@@ -160,6 +160,16 @@ def _head_default_allowlist() -> list[dict]:
     raise AssertionError("DEFAULT_COMMAND_ALLOWLIST not found in config.py")
 
 
+def test_command_allowlist_duplicate(config_file):
+    """Duplicate program entries fail loudly instead of first-wins-silently."""
+    config_file.write_text(
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-O"]\n'
+    )
+    with pytest.raises(config.ConfigError, match="duplicate command_allowlist"):
+        config.command_allowlist()
+
+
 def test_allowlist_history_covers_previous_defaults():
     """Editing DEFAULT_COMMAND_ALLOWLIST requires recording the old stamp.
 
