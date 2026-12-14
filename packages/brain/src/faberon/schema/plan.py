@@ -156,7 +156,7 @@ def check_command(
     while index < len(args):
         token = args[index]
         if token == "--":
-            if scan_all and not policy.allow_ddash:
+            if not policy.allow_ddash:
                 raise ValueError(f"`--` is not allowed for {command.program!r}")
             index += 1
             break

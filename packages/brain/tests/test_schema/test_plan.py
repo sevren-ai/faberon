@@ -324,6 +324,17 @@ def test_policy_rejects_unknown_keys():
         ProgramPolicy.model_validate({"program": "uv", "subcommand": ["run"]})
 
 
+def test_command_ddash(tmp_path):
+    """allow_ddash=false rejects -- in any mode, script or not."""
+    repo = _repo_with_scripts(tmp_path)
+    policies = [ProgramPolicy(program="python", allow_ddash=False)]
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo, Command(program="python", args=["--", "train.py"]), policies
+        )
+    check_command(repo, Command(program="python", args=["train.py"]), policies)
+
+
 def test_command_cargo(tmp_path):
     """cargo build/run/test take allowlisted flags; --config is rejected."""
     repo = _repo_with_scripts(tmp_path)
