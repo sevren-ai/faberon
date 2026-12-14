@@ -151,7 +151,11 @@ def _head_default_allowlist() -> list[dict]:
         pytest.skip("no git history for config.py")
     for node in ast.parse(result.stdout).body:
         name = getattr(getattr(node, "target", None), "id", "")
-        if isinstance(node, ast.AnnAssign) and name == "DEFAULT_COMMAND_ALLOWLIST":
+        if (
+            isinstance(node, ast.AnnAssign)
+            and node.value is not None
+            and name == "DEFAULT_COMMAND_ALLOWLIST"
+        ):
             return ast.literal_eval(node.value)
     raise AssertionError("DEFAULT_COMMAND_ALLOWLIST not found in config.py")
 
