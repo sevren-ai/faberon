@@ -58,13 +58,19 @@ export interface CampaignInfo {
   stop_reason?: string | null;
 }
 
+/** Command as accepted on writes: `args` may be omitted; the brain defaults it. */
+export interface CommandInput {
+  program: string;
+  args?: string[];
+}
+
 /**
  * Plan shape accepted on writes: the command may be a bare string, which the
  * brain splits shell-style, or the structured form. Reads always show the
  * structured form.
  */
 export type ResearchPlanInput = Omit<ResearchPlan, "command"> & {
-  command: string | Command;
+  command: string | CommandInput;
 };
 
 /** POST /v0/campaigns body. */

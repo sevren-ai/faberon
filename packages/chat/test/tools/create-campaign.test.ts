@@ -28,6 +28,11 @@ describe("planSchema", () => {
     expect(Check(planSchema, plan)).toBe(true);
   });
 
+  it("accepts a command without args; the brain defaults them", () => {
+    const plan = { ...samplePlan(), command: { program: "python3" } };
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
   it("rejects a metric name that includes comments or spaces", () => {
     const plan = samplePlan({ metric: "val_bpb (lower = better)" });
     expect(Check(planSchema, plan)).toBe(false);
@@ -140,6 +145,18 @@ describe("createCampaignTool", () => {
       type: "text",
       text: expect.stringMatching(/declined/i),
     });
+  });
+
+  it("forwards a command without args so the brain applies its default", async () => {
+    const created = mockCreate();
+    const confirm = vi.fn().mockResolvedValue(true);
+    const noArgs = {
+      ...params,
+      plan: { ...samplePlan(), command: { program: "python3" } },
+    };
+    await tool.execute("call", noArgs, undefined, undefined, ctxWith(confirm));
+    const [body] = created.mock.calls[0] as [{ plan: { command: unknown } }];
+    expect(body.plan.command).toEqual({ program: "python3" });
   });
 
   it("submits without a dialog when no UI is available", async () => {

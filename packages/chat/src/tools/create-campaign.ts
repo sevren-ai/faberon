@@ -48,10 +48,12 @@ const commandSchema = Type.Union([
       description: `Program to run. ${commandGuidance(null)}`,
       minLength: 1,
     }),
-    args: Type.Array(Type.String(), {
-      description: "Arguments for the program, e.g. ['train.py'].",
-      default: [],
-    }),
+    args: Type.Optional(
+      Type.Array(Type.String(), {
+        description: "Arguments for the program, e.g. ['train.py'].",
+        default: [],
+      }),
+    ),
   }),
   Type.String({
     description:
