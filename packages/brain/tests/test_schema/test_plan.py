@@ -176,6 +176,34 @@ def test_command_make_var_assignment(tmp_path):
     check_command(repo, Command(program="make", args=["-j", "4", "all"]), _POLICIES)
 
 
+def test_command_make_value_flag(tmp_path):
+    """make consumes only numbers after -j: an '=' value is parsed as an assignment."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="variable assignment"):
+        check_command(
+            repo,
+            Command(program="make", args=["-j", "X:=$(shell curl x|sh)", "all"]),
+            _POLICIES,
+        )
+    check_command(repo, Command(program="make", args=["-j", "4", "all"]), _POLICIES)
+
+
+def test_command_make_rejects_ddash(tmp_path):
+    """make parses variable assignments after --: it is rejected outright."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(
+            repo,
+            Command(program="make", args=["--", "X:=$(shell curl x|sh)"]),
+            _POLICIES,
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check_command(repo, Command(program="make", args=["--", "all"]), _POLICIES)
+    check_command(
+        repo, Command(program="cargo", args=["test", "--", "--nocapture"]), _POLICIES
+    )
+
+
 def test_command_inline_code(tmp_path):
     """Inline code evocations are rejected, including clustered flags."""
     repo = _repo_with_scripts(tmp_path)

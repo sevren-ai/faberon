@@ -59,6 +59,7 @@ DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
         "flags": ["-s", "-k", "-B", "-n"],
         "value_flags": ["-j"],
         "needs_script": False,
+        "allow_ddash": False,
     },
     {
         "program": "cargo",
@@ -128,7 +129,7 @@ COMMAND_ALLOWLIST_STAMP: str = command_allowlist_hash(DEFAULT_COMMAND_ALLOWLIST)
 # Stamps of past shipped default sets. When DEFAULT_COMMAND_ALLOWLIST
 # changes, append its stamp from before the edit so init can recognize a
 # pristine table written by an older Faberon and offer to replace it.
-COMMAND_ALLOWLIST_HISTORY: list[str] = []
+COMMAND_ALLOWLIST_HISTORY: list[str] = ["87055fc1928c"]
 
 
 class ConfigError(RuntimeError):

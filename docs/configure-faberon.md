@@ -46,11 +46,12 @@ inner_command = true
 
 - `subcommands` restricts the first argument (uv: only `run`; cargo: only `build`, `run`, `test`).
 - `flags` are boolean switches, matched as exact tokens.
-- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). The next-token form must not look like a flag (`make -j --eval=...` is rejected as make would parse `--eval` itself). Values pass through unchecked, so list only flags whose value is data. A value that names an executable or a file, like uv's `--python`, lets a plan run code outside the repo.
+- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). The next-token form must not look like a flag (`make -j --eval=...` is rejected as make would parse `--eval` itself), and for programs without a script it must not contain `=` either. Values pass through unchecked, so list only flags whose value is data. A value that names an executable or a file, like uv's `--python`, lets a plan run code outside the repo.
 - `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
 - `inner_command` (uv) validates the rest of the command line against this same allowlist.
+- `allow_ddash` (default true) lets `--` end checking so the rest goes to the callee (cargo test). The default make entry sets it false: make still parses variable assignments after `--`.
 
-Checking follows each program's own parsing. Interpreters are checked only up to the script; its arguments pass through. Programs without a script (make, cargo) accept flags anywhere on the command line, so every token is checked and bare tokens pass as positionals (make targets, cargo test filters). `--` always ends checking. Positionals must not contain `=`: `make X:=...` is a variable assignment, which make expands as makefile code at parse time.
+Checking follows each program's own parsing. Interpreters are checked only up to the script; its arguments pass through. Programs without a script (make, cargo) accept flags anywhere on the command line, so every token is checked and bare tokens pass as positionals (make targets, cargo test filters). Positionals must not contain `=`: `make X:=...` is a variable assignment, which make expands as makefile code at parse time.
 
 Anything not listed is rejected: unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`), and clustered flags (`python -Ic`, `make -j4`; write `make -j 4`). Changes take effect on the next campaign creation; no restart is needed.
 

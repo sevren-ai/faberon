@@ -88,14 +88,15 @@ class ProgramPolicy(BaseModel):
     ``subcommands`` restrict the first argument (e.g. only ``run`` for ``uv``)
     ``flags`` are boolean switches matched as exact tokens
     ``value_flags`` additionally consume the next token, which must not look
-    like a flag itself
+    like a flag itself, nor contain ``=`` for scriptless programs
     With ``needs_script`` the first positional must resolve to a file inside
     the repo; later tokens belong to the script and are unchecked
     Without ``needs_script`` (make, cargo) flags are valid anywhere in argv,
     so every token is checked and bare tokens pass as positionals;
     positionals containing ``=`` (variable assignments) are rejected
     With ``inner_command`` (``uv run``) the remaining args are recursively validated
-    ``--`` always ends checking: what follows is passed through to the callee
+    ``--`` ends checking only with ``allow_ddash`` (default true); make sets
+    it false because variable assignments after ``--`` are still parsed
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -106,6 +107,7 @@ class ProgramPolicy(BaseModel):
     value_flags: list[str] = Field(default_factory=list)
     needs_script: bool = True
     inner_command: bool = False
+    allow_ddash: bool = True
 
     @field_validator("program")
     @classmethod
@@ -154,6 +156,8 @@ def check_command(
     while index < len(args):
         token = args[index]
         if token == "--":
+            if scan_all and not policy.allow_ddash:
+                raise ValueError(f"`--` is not allowed for {command.program!r}")
             index += 1
             break
         if _looks_like_flag(token):
@@ -164,13 +168,20 @@ def check_command(
             if name in policy.value_flags:
                 if sep:
                     index += 1
-                elif index + 1 < len(args) and not _looks_like_flag(args[index + 1]):
+                    continue
+                if index + 1 < len(args) and not _looks_like_flag(args[index + 1]):
+                    value = args[index + 1]
+                    if scan_all and "=" in value:
+                        # make consumes only numeric values after -j; anything
+                        # else falls through and is parsed as an assignment.
+                        raise ValueError(
+                            f"value {value!r} for {token!r} is not allowed for "
+                            f"{command.program!r}: it may be parsed as a "
+                            "variable assignment"
+                        )
                     index += 2  # the value is data, passed through unchecked
-                else:
-                    raise ValueError(
-                        f"flag {token!r} for {command.program} needs a value"
-                    )
-                continue
+                    continue
+                raise ValueError(f"flag {token!r} for {command.program} needs a value")
             raise ValueError(
                 f"flag {token!r} is not allowed for {command.program!r}: allow "
                 "it in the program's command_allowlist entry (inline code "
