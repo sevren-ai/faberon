@@ -4,7 +4,7 @@ import re
 import shlex
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .constants import MIN_PROSE_LENGTH
 
@@ -97,6 +97,8 @@ class ProgramPolicy(BaseModel):
     With ``inner_command`` (``uv run``) the remaining args are recursively validated
     ``--`` always ends checking: what follows is passed through to the callee
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     program: str = Field(min_length=1)
     subcommands: list[str] = Field(default_factory=list)

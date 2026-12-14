@@ -289,6 +289,13 @@ def test_policy_program_bare_name():
         ProgramPolicy(program="/usr/bin/python")
 
 
+def test_policy_rejects_unknown_keys():
+    """A typo'd key fails loudly instead of silently weakening the policy."""
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        # should be "subcommands" !
+        ProgramPolicy(program="uv", subcommand=["run"])
+
+
 def test_command_cargo(tmp_path):
     """cargo build/run/test take allowlisted flags; --config is rejected."""
     repo = _repo_with_scripts(tmp_path)
