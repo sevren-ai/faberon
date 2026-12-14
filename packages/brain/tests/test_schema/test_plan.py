@@ -225,6 +225,35 @@ def test_command_uv_script_must_exist(tmp_path):
         )
 
 
+def test_command_uv_subdirectory(tmp_path):
+    """`uv run` accepts a script in a repo subdirectory."""
+    repo = _repo_with_scripts(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "train.py").write_text("print('val_bpb: 1.0')\n")
+    check_command(repo, Command(program="uv", args=["run", "src/train.py"]), _POLICIES)
+    check_command(repo, Command(program="uv", args=["run", "./train.py"]), _POLICIES)
+    check_command(
+        repo, Command(program="uv", args=["run", "python3", "src/train.py"]), _POLICIES
+    )
+
+
+def test_command_uv_outside(tmp_path):
+    """`uv run` paths outside the repo hit the repo confinement."""
+    repo = _repo_with_scripts(tmp_path)
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command(
+            repo, Command(program="uv", args=["run", "/etc/passwd"]), _POLICIES
+        )
+    with pytest.raises(ValueError, match="exists in the repo"):
+        check_command(repo, Command(program="uv", args=["run", "../x.py"]), _POLICIES)
+
+
+def test_policy_program_bare_name():
+    """A policy program with a path would never match: rejected at load."""
+    with pytest.raises(ValidationError, match="bare name"):
+        ProgramPolicy(program="/usr/bin/python")
+
+
 def test_command_cargo(tmp_path):
     """cargo build/run/test take allowlisted flags; --config is rejected."""
     repo = _repo_with_scripts(tmp_path)

@@ -12,6 +12,13 @@ from .constants import MIN_PROSE_LENGTH
 _METRIC_NAME_RE = re.compile(r"[A-Za-z0-9_.:/-]+")
 
 
+def _require_bare_name(value: str) -> str:
+    """A path would name an executable directly, bypassing the allowlist."""
+    if "/" in value:
+        raise ValueError("program must be a bare name, not a path")
+    return value
+
+
 class Command(BaseModel):
     """What one experiment job runs: a program and its arguments."""
 
@@ -36,9 +43,7 @@ class Command(BaseModel):
     @classmethod
     def _program_is_a_bare_name(cls, value: str) -> str:
         """A path would name an executable directly, bypassing the allowlist."""
-        if "/" in value:
-            raise ValueError("program must be a bare name, not a path")
-        return value
+        return _require_bare_name(value)
 
     @property
     def argv(self) -> list[str]:
@@ -93,6 +98,12 @@ class ProgramPolicy(BaseModel):
     value_flags: list[str] = Field(default_factory=list)
     needs_script: bool = True
     inner_command: bool = False
+
+    @field_validator("program")
+    @classmethod
+    def _program_is_a_bare_name(cls, value: str) -> str:
+        """A policy only matches a plan's program, which is a bare name."""
+        return _require_bare_name(value)
 
 
 def _require_repo_script(repo: Path, program: str, script: str) -> None:
@@ -164,14 +175,14 @@ def check_command(
     if policy.inner_command:
         if not rest:
             raise ValueError(f"{command.program} needs a command to run")
-        inner = Command(program=rest[0], args=rest[1:])
-        if any(p.program == inner.program for p in policies):
+        if any(p.program == rest[0] for p in policies):
+            inner = Command(program=rest[0], args=rest[1:])
             check_command(repo_path, inner, policies)
         else:
             # Not a known program: it must be a script in the repo,
             # for example `uv run train.py`.
             repo = Path(repo_path).resolve()
-            _require_repo_script(repo, inner.program, inner.program)
+            _require_repo_script(repo, command.program, rest[0])
         return
     if policy.needs_script:
         if not rest:
