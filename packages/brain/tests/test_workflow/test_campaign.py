@@ -574,7 +574,7 @@ def test_campaign_reads_metric_from_job_log(dbos, repo, tmp_path):
 
     # Assert that the ledger records the exact command that ran
     completed = next(e for e in events if e.type == EventType.EXPERIMENT_COMPLETED)
-    assert completed.payload["command"] == setup.plan.command
+    assert completed.payload["command"] == setup.plan.command.argv
 
 
 def test_campaign_ends_on_cancel(dbos, repo):

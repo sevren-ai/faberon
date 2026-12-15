@@ -12,6 +12,7 @@ pass to sbatch/squeue/sacct/scancel are accepted and that real Slurm output
 is parsed correctly.
 """
 
+import shlex
 import subprocess
 import time
 import uuid
@@ -69,7 +70,7 @@ def _wait_for_terminal(executor: SlurmExecutor, job_id: str) -> JobState:
 def _request(command: str, key: str) -> SubmitRequest:
     return SubmitRequest.model_validate(
         {
-            "command": command,
+            "argv": shlex.split(command),
             "submission_key": key,
             "walltime": 10,
             # %j expands to the Slurm job id.

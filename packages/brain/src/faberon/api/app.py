@@ -25,7 +25,13 @@ from ..executor.slurm import SlurmExecutor
 from ..ledger import Ledger
 from ..schema.campaign import Campaign, CampaignInfo, Predecessor, get_default_branch
 from ..schema.events import Actor, Event, EventType
-from ..schema.plan import ResearchPlan, read_target_text, resolve_target_in_repo
+from ..schema.plan import (
+    ProgramPolicy,
+    ResearchPlan,
+    check_command,
+    read_target_text,
+    resolve_target_in_repo,
+)
 from ..workflow import (
     AgentProposer,
     CampaignRunner,
@@ -45,6 +51,7 @@ from ..workflow.tree import (
     get_uncommitted_changes,
     get_untracked_files,
     has_commits,
+    is_tracked_file,
 )
 from .models import (
     CampaignCreate,
@@ -220,6 +227,23 @@ def _launch_campaign(
             "add them to .gitignore, or remove them first"
         )
         raise HTTPException(status_code=409, detail=error)
+
+    # The command must satisfy the operator's command allowlist. With the
+    # tree clean, a tracked script is committed content at HEAD.
+    policies = config.command_allowlist()
+    try:
+        scripts = check_command(repo_path, plan.command, policies)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    for script in scripts:
+        if not is_tracked_file(repo, script):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"the command's script {script!r} is not tracked in the "
+                    "repo (it may be git-ignored): only committed files may run"
+                ),
+            )
 
     if branch is None:
         # Every campaign commits on its own fresh branch, so it never
@@ -462,6 +486,11 @@ def _register_routes(app: FastAPI) -> None:
     def list_campaigns() -> list[CampaignInfo]:
         ledger: Ledger = app.state.ledger
         return [get_campaign_info(ledger, c) for c in ledger.list_campaigns()]
+
+    @app.get("/v0/command-allowlist")
+    def get_command_allowlist() -> list[ProgramPolicy]:
+        """The effective command allowlist"""
+        return config.command_allowlist()
 
     @app.post("/v0/campaigns/{campaign_id}/cancel", status_code=202)
     def cancel_campaign(campaign_id: UUID, body: CancelCampaign) -> dict[str, str]:

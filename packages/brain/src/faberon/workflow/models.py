@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from ..executor import JobInfo, SubmitResult
 from ..schema.constants import MIN_PROSE_LENGTH
-from ..schema.plan import ResearchPlan
+from ..schema.plan import Command, ResearchPlan
 
 
 class Proposal(BaseModel):
@@ -30,7 +30,7 @@ class ExperimentSetup(BaseModel):
     """Everything ``run_experiment`` needs for one job."""
 
     campaign_id: UUID
-    command: str = Field(min_length=1)
+    command: Command
     submission_key: str = Field(min_length=1)
     metric: str = Field(min_length=1)
     repo_path: str = Field(min_length=1)

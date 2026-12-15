@@ -23,6 +23,16 @@ describe("planSchema", () => {
     expect(Check(planSchema, samplePlan())).toBe(true);
   });
 
+  it("accepts a bare-string command", () => {
+    const plan = { ...samplePlan(), command: "python3 train.py" };
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
+  it("accepts a command without args; the brain defaults them", () => {
+    const plan = { ...samplePlan(), command: { program: "python3" } };
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
   it("rejects a metric name that includes comments or spaces", () => {
     const plan = samplePlan({ metric: "val_bpb (lower = better)" });
     expect(Check(planSchema, plan)).toBe(false);
@@ -41,13 +51,13 @@ describe("formatPlanForConfirm", () => {
       formatPlanForConfirm(
         samplePlan({
           goal: longText,
-          command: longText,
+          command: { program: longText, args: [] },
         }),
       ),
     ) as ResearchPlan;
     const truncated = `${"x".repeat(120)}...`;
     expect(shown.goal).toBe(truncated);
-    expect(shown.command).toBe(longText);
+    expect(shown.command.program).toBe(longText);
   });
 });
 
@@ -101,7 +111,8 @@ describe("createCampaignTool", () => {
     expect(message).toContain("/srv/autoresearch");
     for (const field of [
       `"goal": "Lower val_bpb on the baseline task"`,
-      `"command": "python3 train.py"`,
+      `"program": "python3"`,
+      `"train.py"`,
       `"target_file": "train.py"`,
       `"metric": "val_bpb"`,
       `"baseline": 1.23`,
@@ -134,6 +145,18 @@ describe("createCampaignTool", () => {
       type: "text",
       text: expect.stringMatching(/declined/i),
     });
+  });
+
+  it("forwards a command without args so the brain applies its default", async () => {
+    const created = mockCreate();
+    const confirm = vi.fn().mockResolvedValue(true);
+    const noArgs = {
+      ...params,
+      plan: { ...samplePlan(), command: { program: "python3" } },
+    };
+    await tool.execute("call", noArgs, undefined, undefined, ctxWith(confirm));
+    const [body] = created.mock.calls[0] as [{ plan: { command: unknown } }];
+    expect(body.plan.command).toEqual({ program: "python3" });
   });
 
   it("submits without a dialog when no UI is available", async () => {
