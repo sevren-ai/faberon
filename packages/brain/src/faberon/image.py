@@ -11,7 +11,6 @@ enroot cycle (create/start/export, user-space, no daemon at all).
 """
 
 import os
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -90,17 +89,14 @@ def _no_builder_message(output: Path) -> str:
     )
 
 
-def _parse_containerfile(
-    containerfile: Path,
-) -> tuple[str, list[str], list[tuple[str, str, str]]]:
-    """The FROM image, RUN commands, and COPY --from entries of a Containerfile.
+def _parse_containerfile(containerfile: Path) -> tuple[str, list[str]]:
+    """The FROM image and RUN commands of a Containerfile.
 
-    Supports the subset the enroot builder can reproduce: FROM, RUN, and
-    COPY --from=<image> <src> <dst>. Backslash line continuations are joined.
+    Supports the subset the enroot builder can reproduce: FROM and RUN.
+    Backslash line continuations are joined.
     """
     from_image = ""
     runs: list[str] = []
-    copies: list[tuple[str, str, str]] = []
     logical: list[str] = []
     pending = ""
     for raw in containerfile.read_text().splitlines():
@@ -130,18 +126,6 @@ def _parse_containerfile(
             from_image = rest.split()[0]  # drop a trailing "AS name"
         elif head == "RUN":
             runs.append(rest)
-        elif head == "COPY":
-            if not rest.startswith("--from="):
-                raise ImageBuildError(
-                    "the enroot builder supports only COPY --from=<image>; "
-                    "use docker or podman for other COPY forms"
-                )
-            src_image, _, paths = rest.partition(" ")
-            src_image = src_image.removeprefix("--from=")
-            parts = paths.split()
-            if len(parts) != 2:
-                raise ImageBuildError(f"cannot parse COPY line: {line!r}")
-            copies.append((src_image, parts[0], parts[1]))
         else:
             raise ImageBuildError(
                 f"the enroot builder does not support {head}: "
@@ -149,7 +133,7 @@ def _parse_containerfile(
             )
     if not from_image:
         raise ImageBuildError(f"no FROM line in {containerfile}")
-    return from_image, runs, copies
+    return from_image, runs
 
 
 def _as_uri(ref: str) -> str:
@@ -202,13 +186,12 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
     login node's egress covers package installs inside the started container
     (enroot uses the host network there).
     """
-    from_image, runs, copies = _parse_containerfile(containerfile)
+    from_image, runs = _parse_containerfile(containerfile)
     env = dict(env)
     env["NVIDIA_VISIBLE_DEVICES"] = "void"
     output.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="faberon-image-"))
     build_name = f"faberon-build-{uuid.uuid4().hex[:8]}"
-    src_names: list[str] = []
     # Export to a temp name, then rename: a job submitted mid-rebuild must
     # never see a missing or partial image on the shared filesystem.
     fd, tmp = tempfile.mkstemp(dir=output.parent, prefix=".image-", suffix=".tmp")
@@ -222,41 +205,15 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
         _create_rootfs(build_name, base, env)
         for run in runs:
             _enroot(["start", "--root", "-w", build_name, "sh", "-c", run], env)
-        for index, (src_image, src, dst) in enumerate(copies):
-            src_name = f"{build_name}-src-{index}"
-            src_names.append(src_name)
-            src_sqsh = work / f"src-{index}.sqsh"
-            _import_sqsh(_as_uri(src_image), src_sqsh, env)
-            src_root = _create_rootfs(src_name, src_sqsh, env)
-            parent = str(Path(dst).parent)
-            copy = (
-                f"mkdir -p {shlex.quote(parent)} && "
-                f"cp -f {shlex.quote('/mnt' + src)} {shlex.quote(dst)}"
-            )
-            _enroot(
-                [
-                    "start",
-                    "--root",
-                    "-w",
-                    "-m",
-                    f"{src_root}:/mnt:ro",
-                    build_name,
-                    "sh",
-                    "-c",
-                    copy,
-                ],
-                env,
-            )
         _enroot(["export", "-o", tmp, build_name], env)
         os.replace(tmp, output)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
     finally:
-        for name in [build_name, *src_names]:
-            subprocess.run(
-                ["enroot", "remove", "-f", name], capture_output=True, env=env
-            )
+        subprocess.run(
+            ["enroot", "remove", "-f", build_name], capture_output=True, env=env
+        )
         shutil.rmtree(work, ignore_errors=True)
 
 

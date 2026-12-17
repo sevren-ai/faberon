@@ -41,7 +41,7 @@ Four pieces: an **OCI image** is what `docker build` makes from a Containerfile 
 
 #### Build the image
 
-- **Locally, no infrastructure:** `faberon image build`. On a cluster login node this takes the enroot backend: import the FROM image (`docker://`, needs egress and GNU parallel), writable container, `RUN` lines as root with the host network, `COPY --from` via a read-only mount of the source rootfs, atomic export. It reproduces `FROM`, `RUN`, and `COPY --from`; other instructions need docker or podman.
+- **Locally, no infrastructure:** `faberon image build`. On a cluster login node this takes the enroot backend: import the FROM image (`docker://`, needs egress and GNU parallel), writable container, `RUN` lines as root with the host network, atomic export. It reproduces `FROM` and `RUN`; other instructions need docker or podman.
 - **On a workstation with a builder:** `podman build -t faberon-image:local -f docs/containerfiles/Containerfile.python docs/`, `podman save -o faberon-image.tar faberon-image:local`, copy the tar over, `enroot import -o <image-path> docker-archive://faberon-image.tar`.
 - **No build at all:** reference image plus a `readonly_mounts` wheel cache (`uv pip download` on any networked machine, `uv pip install --no-index --find-links /wheels` in the job). Toolchain belongs in the image; data belongs in mounts.
 - **Reuse:** an image for your toolchain already on the shared filesystem? Point `container_image` at it and skip the build.

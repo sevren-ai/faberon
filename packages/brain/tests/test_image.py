@@ -2,7 +2,7 @@
 
 The docker/podman path is covered through the CLI tests (monkeypatched
 subprocess); these cover the enroot builder, which reproduces a
-Containerfile's FROM/RUN/COPY --from with create/start/export alone.
+Containerfile's FROM/RUN with create/start/export alone.
 """
 
 import subprocess
@@ -35,10 +35,6 @@ _REFERENCE = (
     "    && cp /root/.local/bin/uv /usr/local/bin/uv\n"
 )
 
-_WITH_COPY = (
-    "FROM ubuntu:24.04\nCOPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv\n"
-)
-
 
 def _containerfile(tmp_path, body: str = _REFERENCE) -> Path:
     path = tmp_path / "Containerfile"
@@ -47,9 +43,8 @@ def _containerfile(tmp_path, body: str = _REFERENCE) -> Path:
 
 
 def test_parse_reference_containerfile(tmp_path):
-    """FROM and both RUN lines (with continuations) parse; the reference
-    image installs uv from the installer, no COPY --from."""
-    from_image, runs, copies = _parse_containerfile(_containerfile(tmp_path))
+    """FROM and both RUN lines (with continuations) parse."""
+    from_image, runs = _parse_containerfile(_containerfile(tmp_path))
     assert from_image == "ubuntu:24.04"
     assert runs == [
         "apt-get update && apt-get install -y --no-install-recommends "
@@ -57,11 +52,10 @@ def test_parse_reference_containerfile(tmp_path):
         "curl -LsSf https://astral.sh/uv/install.sh | sh "
         "&& cp /root/.local/bin/uv /usr/local/bin/uv",
     ]
-    assert copies == []
 
 
 def test_parse_rejects_unsupported(tmp_path):
-    """Instructions outside FROM/RUN/COPY--from fail with a clear error."""
+    """Instructions outside FROM/RUN fail with a clear error."""
     path = _containerfile(tmp_path, "FROM ubuntu:24.04\nENV A=1\n")
     with pytest.raises(ImageBuildError, match="does not support ENV"):
         _parse_containerfile(path)
@@ -169,35 +163,6 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert list(output.parent.glob("*.tmp")) == []
     removes = [a for a in recorder.argv if a[1] == "remove"]
     assert all("-f" in a for a in removes)
-
-
-def test_enroot_build_copy_from(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """COPY --from imports the source image and copies the file via an ro mount."""
-    data_path = tmp_path / "enroot-data"
-    recorder = _Recorder(data_path)
-    monkeypatch.setattr(subprocess, "run", recorder)
-    monkeypatch.setenv("ENROOT_DATA_PATH", str(data_path))
-    monkeypatch.setattr("os.replace", lambda src, dst: None)
-    output = tmp_path / "out" / "faberon.sqsh"
-
-    _enroot_build(_containerfile(tmp_path, _WITH_COPY), output, {})
-
-    subcommands = _enroot_paths(recorder)
-    assert subcommands == [
-        "import",
-        "create",
-        "import",
-        "create",
-        "start",
-        "export",
-        "remove",
-        "remove",
-    ]
-    copy_call = next(a for a in recorder.argv if a[1] == "start")
-    mount = copy_call[copy_call.index("-m") + 1]
-    assert mount.endswith(":/mnt:ro")
-    assert str(data_path) in mount
-    assert "cp -f /mnt/uv /usr/local/bin/uv" in copy_call[-1]
 
 
 def test_enroot_import_must_produce_a_file(tmp_path, monkeypatch: pytest.MonkeyPatch):
