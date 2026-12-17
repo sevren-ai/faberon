@@ -104,9 +104,12 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
     # -arch=native: compile for the GPU on the node that runs the job (H100).
     # The repo mounts read-only at its host path; the scratch dir is the
     # writable cwd, so -o t lands there.
-    command = (
-        f"sh -c 'nvcc -arch=native {tmp_path}/t.cu -o t "
-        '&& ./t && echo "val_bpb: 1.0"\''
+    command = Command(
+        program="sh",
+        args=[
+            "-c",
+            f'nvcc -arch=native {tmp_path}/t.cu -o t && ./t && echo "val_bpb: 1.0"',
+        ],
     )
     submission_key = f"cuda-{uuid.uuid4().hex}"
     account = faberon_config.slurm_account()

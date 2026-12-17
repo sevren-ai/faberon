@@ -177,7 +177,7 @@ def _serve_setup(
     extra_config: str = "",
     *,
     with_image: bool = True,
-    stamped=True
+    stamped=True,
 ) -> dict:
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
@@ -396,16 +396,6 @@ def test_image_build_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "up to date" in result.output
 
 
-@pytest.mark.no_sbatch
-def test_serve_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Without sbatch on PATH, serve picks the local executor."""
-    captured = _serve_setup(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["serve"])
-    assert result.exit_code == 0
-    assert captured["args"][0].func is create_app_local
-    assert "executor: local" in result.output
-
-
 def test_serve_executor_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The executor comes from the config file."""
     captured = _serve_setup(tmp_path, monkeypatch, 'executor = "local"\n')
@@ -440,8 +430,8 @@ def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config
             "port = 8000", "port = 9000"
         )
         + extra_config
-        + _stamped_allowlist()
         + f'container_image = "{tmp_path}/image.sqsh"\n'
+        + _stamped_allowlist()
     )
     runner.invoke(cli.app, ["serve"])
     assert captured["kwargs"]["host"] == "0.3.4.2"

@@ -254,7 +254,9 @@ def test_builder_falls_back_to_enroot(monkeypatch: pytest.MonkeyPatch):
         "shutil.which",
         lambda cmd: "/usr/bin/enroot" if cmd == "enroot" else None,
     )
-    argv, scheme, extra = _builder()
+    found = _builder()
+    assert found is not None
+    argv, scheme, extra = found
     assert scheme == "enroot"
     assert argv == ["/usr/bin/enroot"]
     assert extra == {}
