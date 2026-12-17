@@ -8,7 +8,7 @@ The `faberon` command is installed with the brain (see [install.md](install.md))
 faberon init
 ```
 
-Setup wizard. Generates the API token, asks for the LLM model and, on a Slurm cluster, the account, then writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
+Setup wizard. Generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account, then writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
 
 ## faberon serve
 
@@ -16,7 +16,7 @@ Setup wizard. Generates the API token, asks for the LLM model and, on a Slurm cl
 faberon serve [--no-recover]
 ```
 
-Starts the API server, binding to the `host` and `port` from the config file. The executor comes from the config's `executor` key, defaulting to `slurm` when `sbatch` is on `PATH` and to `local` otherwise. At startup it checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
+Starts the API server, binding to the `host` and `port` from the config file. At startup it checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
 
 - `--no-recover`: do not resume pending workflows at startup. Use it to break a crash loop, then act on campaigns one by one with `faberon resume` or `faberon cancel` (see [troubleshooting.md](troubleshooting.md)).
 
@@ -28,7 +28,7 @@ Run it inside `tmux` or `screen` so it survives your SSH session.
 faberon create <plan.json> [repo] [--poll SECONDS] [--branch NAME]
 ```
 
-Submits a research plan and starts a campaign. The plan file is validated before submission; invalid JSON and plan-schema violations are reported one field per line. `repo` defaults to the current directory and must be a clean git working tree. Prints the campaign ID and the workflow ID.
+Submits a research plan and starts a campaign. The plan file is validated before submission; invalid JSON and plan-schema violations are reported one field per line. `repo` defaults to the current directory and must be a clean git working tree under `experiment_root` (see [configure-faberon.md](configure-faberon.md)). Prints the campaign ID and the workflow ID.
 
 - `--poll, -p`: poll interval in seconds for job status checks (default 30).
 - `--branch, -b`: working branch to adopt or create. Defaults to a fresh `faberon/<short-id>` branch.

@@ -87,6 +87,16 @@ describe("FaberonClient", () => {
     );
   });
 
+  it("fetches the command allowlist", async () => {
+    const policies = [{ program: "python3", subcommands: [] }];
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(policies), { status: 200 }),
+    );
+    expect(await client().getCommandAllowlist()).toEqual(policies);
+    const [url] = lastCall();
+    expect(url).toBe("http://x/v0/command-allowlist");
+  });
+
   it("raises ApiError with the FastAPI detail message", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ detail: "campaign not found" }), {

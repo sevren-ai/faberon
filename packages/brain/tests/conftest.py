@@ -87,9 +87,11 @@ def pytest_configure() -> None:
         "port": config.DEFAULT_PORT,
         "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
         "state_dir": config.DEFAULT_STATE_DIR,
+        "command_allowlist": [dict(e) for e in config.DEFAULT_COMMAND_ALLOWLIST],
     }
     for key, default in completing.items():
         values[key] = real.get(key) or default
+    values["experiment_root"] = tempfile.gettempdir()
     path = Path(tempfile.mkdtemp(prefix="faberon-test-")) / "config.toml"
     config.write(path, values, dict(real.get("env", {})))
     os.environ["FABERON_CONFIG"] = str(path)
@@ -178,7 +180,7 @@ def make_plan(**overrides) -> ResearchPlan:
     """A valid research plan; tests override the fields they care about."""
     data = {
         "goal": "Beat val_bpb baseline.",
-        "command": "echo hello",
+        "command": {"program": "python", "args": ["train.py"]},
         "target_file": "train.py",
         "metric": "val_bpb",
         "baseline": 1.23,

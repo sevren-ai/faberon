@@ -66,7 +66,7 @@ def test_effective_walltime(walltime, max_walltime, expected):
     """The walltime is clamped to the configured cap, unchanged at or under it."""
     executor = SlurmExecutor("minerva", max_walltime=max_walltime)
     request = SubmitRequest(
-        command="echo hello",
+        argv=["echo", "hello"],
         submission_key="k",
         walltime=walltime,
         output_path="/o",
@@ -79,7 +79,7 @@ def test_effective_walltime_no_cap():
     """Without a configured cap, the requested walltime passes through."""
     executor = SlurmExecutor("minerva")
     request = SubmitRequest(
-        command="echo hello",
+        argv=["echo", "hello"],
         submission_key="k",
         walltime=90,
         output_path="/o",
@@ -101,7 +101,7 @@ def test_effective_walltime_no_cap():
 def test_effective_gpus(gpus, max_gpus, expected):
     executor = SlurmExecutor("minerva", max_gpus=max_gpus)
     request = SubmitRequest(
-        command="echo hello",
+        argv=["echo", "hello"],
         submission_key="k",
         walltime=90,
         gpus=gpus,
@@ -114,7 +114,7 @@ def test_effective_gpus(gpus, max_gpus, expected):
 def test_gpu_clamp_warning(caplog):
     executor = SlurmExecutor("minerva", max_gpus=4)
     request = SubmitRequest(
-        command="echo hello",
+        argv=["echo", "hello"],
         submission_key="k",
         walltime=90,
         gpus=8,
@@ -129,7 +129,7 @@ def test_gpu_clamp_warning(caplog):
 def test_walltime_clamp_warning(caplog):
     executor = SlurmExecutor("minerva", max_walltime=60)
     request = SubmitRequest(
-        command="echo hello",
+        argv=["echo", "hello"],
         submission_key="k",
         walltime=90,
         output_path="/o",

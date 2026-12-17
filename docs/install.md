@@ -150,7 +150,7 @@ Run the setup wizard:
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and, on a Slurm cluster, the account. It then writes `~/.config/faberon/config.toml` with mode `0600`. The wizard requires a running Postgres and creates the `faberon` database. On the login-node track it reads the connection settings from `~/.config/faberon/postgres.env` and offers the right `database_url` as the default.
+The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It then writes `~/.config/faberon/config.toml` with mode `0600`. The wizard requires a running Postgres and creates the `faberon` database. On the login-node track it reads the connection settings from `~/.config/faberon/postgres.env` and offers the right `database_url` as the default.
 
 [configure-faberon.md](configure-faberon.md) has the full settings reference.
 

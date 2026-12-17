@@ -80,6 +80,7 @@ Design rule: **one brain**. The CLI/chat interface and the drafter propose; the 
 * `GET /campaigns/{id}/events.jsonl` (bounded snapshot)
 * `GET /campaigns/{id}/runs`
 * `GET /runs/{id}`
+* `GET /command-allowlist`
 
 Contracts are **skeleton-first**: shapes live as Pydantic models in one quarantined module from day one and are frozen into versioned artifacts (JSON Schema / OpenAPI goldens) after the first release. This contract keeps chat and brain independently replaceable.
 

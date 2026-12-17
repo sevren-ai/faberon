@@ -6,11 +6,11 @@ Faberon keeps its settings in one config file, written by the setup wizard.
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and, on a Slurm cluster, the account. It then writes `~/.config/faberon/config.toml` with mode `0600`. Re-run `faberon init` after every upgrade to keep the configuration up-to-date.
+The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It also writes a default command allowlist (see below).  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
 
-The wizard requires a running Postgres. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
+Re-run `faberon init` after every upgrade to keep the configuration up-to-date. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
 
-If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
+Note that the wizard does not prompt for every single setting, and sometimes records defaults. Edit the config file directly to change any value.
 
 ### Settings
 
@@ -25,6 +25,35 @@ If you want to change the location of this file, you can set an env var `FABERON
 | `api_url` | Where clients reach the server. Default: derived from `host` and `port`, so it cannot drift from them. Only set it for remote access. |
 | `api_token` | Bearer token guarding the API. |
 | `database_url` | Postgres connection URL. |
+| `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
+| `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and replaces an existing table only with your consent. Edit the `[[command_allowlist]]` entries directly. |
+
+### Command allowlist
+
+The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program. Anything not listed is rejected; changes take effect on the next campaign creation, no restart needed.
+
+```toml
+[[command_allowlist]]
+program = "python3"
+flags = ["-I", "-O", "-u"]
+value_flags = ["-X", "-W"]
+
+[[command_allowlist]]
+program = "uv"
+subcommands = ["run"]
+inner_command = true
+```
+
+- `subcommands` restricts the first argument (uv: only `run`; cargo: only `build`, `run`, `test`).
+- `flags` are boolean switches, matched as exact tokens.
+- `value_flags` take a value, either as the next token (`-X dev`) or with `=` (`--threads=4`). Values pass through unchecked: list only flags whose value is data, never an executable or a path.
+- `needs_script` (default true) requires the command to run a script that exists in the experiment repo.
+- `inner_command` (uv) validates the rest of the command line against this same allowlist.
+- `allow_ddash` (default true) lets `--` end checking so the rest goes to the callee.
+
+The checking rules behind these keys (what counts as a flag, a positional, or a script, and the make and uv edge cases) live in [command-allowlist.md](command-allowlist.md).
+
+When `faberon init` writes the default tables it also records `command_allowlist_stamp`, a hash of the shipped defaults. When a later Faberon ships different defaults, `faberon serve` refuses to start until you run `faberon init` once: init prints the differences between your tables and the new defaults, offers to replace them with the current defaults if they match a shipped default set untouched (y/N), and stamps them as reviewed either way. `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
 
 
 ### Provider keys
