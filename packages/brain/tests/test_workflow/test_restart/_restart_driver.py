@@ -26,6 +26,7 @@ from dbos import DBOS, DBOSConfig, SetWorkflowID
 
 from faberon import config
 from faberon.ledger import Ledger
+from faberon.schema import Command
 from faberon.workflow import ExperimentSetup, Runtime
 
 from ..._fakes import FakeFileExecutor
@@ -54,7 +55,7 @@ def _make_runtime() -> Runtime:
 def _experiment_setup() -> ExperimentSetup:
     return ExperimentSetup(
         campaign_id=UUID(os.environ["FABERON_TEST_CAMPAIGN_ID"]),
-        command="sleep 30",
+        command=Command(program="python3", args=["train.py"]),
         submission_key=os.environ["FABERON_TEST_WF_ID"],
         metric="val_bpb",
         repo_path=os.environ["FABERON_TEST_RUN_DIR"],

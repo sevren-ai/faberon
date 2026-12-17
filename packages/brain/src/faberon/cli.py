@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx2
@@ -26,13 +27,30 @@ from .schema import Event, ResearchPlan
 
 _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
 
-# Settings init always writes
-_INIT_DEFAULTS = {
+# Settings init writes without prompting
+_UNPROMPTED_SETTINGS = {
     "host": config.DEFAULT_HOST,
     "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
+    "command_allowlist": config.DEFAULT_COMMAND_ALLOWLIST,
 }
+
+# Settings init asks about
+_PROMPTED_SETTINGS = [
+    "database_url",
+    "model",
+    "executor",
+    "experiment_root",
+]
+
+
+def _required_settings(executor_name: str | None) -> list[str]:
+    """Every key that should be in the config."""
+    required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
+    if executor_name == "slurm":
+        required += ["api_token", "slurm_account", "slurm_gpus"]
+    return required
 
 
 def _print_chat_install_guidance() -> None:
@@ -43,6 +61,11 @@ def _print_chat_install_guidance() -> None:
     echo("  pi install /path/to/faberon/packages/chat  (from source)", err=True)
     echo("or install the standalone shim: npm install -g @faberon/chat", err=True)
     raise typer.Exit(code=2)
+
+
+def _ask(label: str, **kwargs):
+    """A prefixed wizard question"""
+    return typer.prompt(f" - {label}", **kwargs)
 
 
 app = typer.Typer(
@@ -123,10 +146,7 @@ def serve(
         False, "--no-recover", help="Do not resume pending workflows at startup."
     ),
 ) -> None:
-    """Start the Faberon server, using the config file written by `faberon init`.
-
-    The executor defaults to `slurm` when 'sbatch' is on PATH, else `local`.
-    """
+    """Start the Faberon server, using the config file written by `faberon init`."""
     # Lazy loads to avoid startup costs for other commands.
     import uvicorn
 
@@ -145,16 +165,13 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
-    if name is None:
-        name = "slurm" if shutil.which("sbatch") else "local"
-    required = ["database_url", "model", "experiment_root", *_INIT_DEFAULTS]
-    if name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus"]
+    required = _required_settings(name)
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
+    name = settings["executor"]
     if name == "slurm":
         image = Path(
             settings.get("container_image") or config.DEFAULT_CONTAINER_IMAGE
@@ -164,6 +181,12 @@ def serve(
             echo("build it with: faberon image build", err=True)
             raise typer.Exit(code=2)
     db_url = settings["database_url"]
+    try:
+        # Validate once at startup
+        config.command_allowlist()
+    except (config.ConfigError, ValidationError) as e:
+        echo(f"invalid command_allowlist in {config.config_path()}: {e}", err=True)
+        raise typer.Exit(code=2) from None
     if err := _probe_db(db_url):
         echo(f"cannot connect to Postgres at {_redact(db_url)}: {err}", err=True)
         echo(
@@ -176,6 +199,13 @@ def serve(
     if err := _ensure_schema(db_url, migrate=False):
         _print_schema_failure(
             err, repair_hint="run `faberon init` to inspect and repair the database"
+        )
+        raise typer.Exit(code=2)
+    if _compile_allowlist_notes(settings):
+        echo(
+            f"the command_allowlist in {config.config_path()} does not match "
+            "this Faberon's defaults; run `faberon init` to review",
+            err=True,
         )
         raise typer.Exit(code=2)
     echo(f"executor: {name}")
@@ -226,7 +256,7 @@ def _prompt_secret(label: str, current: str) -> str:
         hint = f" [{masked}]"
 
     return (
-        typer.prompt(f"{label}{hint}", default="", show_default=False, hide_input=True)
+        _ask(f"{label}{hint}", default="", show_default=False, hide_input=True)
         or current
     )
 
@@ -341,12 +371,66 @@ def _print_schema_failure(
         )
 
 
+def _compile_allowlist_notes(settings: dict[str, Any]) -> list[str]:
+    """Drift notes when the config's allowlist does not match the shipped defaults.
+
+    The notes only report the differences; init acts on them (replacement
+    prompt or re-stamp) and serve refuses to start.
+    """
+    table = settings.get("command_allowlist")
+    if not table:
+        return []
+    if settings.get("command_allowlist_stamp") == config.COMMAND_ALLOWLIST_STAMP:
+        return []
+    notes = [
+        "note: the default command_allowlist changed since this config was "
+        "written (or the table was written by hand); differences against "
+        "the current defaults:"
+    ]
+    defaults = {entry["program"]: entry for entry in config.DEFAULT_COMMAND_ALLOWLIST}
+    yours = {entry.get("program", "?"): entry for entry in table}
+    for program in sorted(defaults.keys() | yours.keys()):
+        if program not in yours:
+            notes.append(f"  {program}: only in the current defaults")
+        elif program not in defaults:
+            notes.append(f"  {program}: only in your table")
+        else:
+            for key in sorted(defaults[program].keys() | yours[program].keys()):
+                mine = yours[program].get(key)
+                if mine != defaults[program].get(key):
+                    notes.append(
+                        f"  {program}.{key}: yours {mine!r}, "
+                        f"defaults {defaults[program].get(key)!r}"
+                    )
+    return notes
+
+
+def _is_pristine_allowlist(settings: dict[str, Any]) -> bool:
+    """True when the allowlist matches a known shipped default set, untouched."""
+    table = settings.get("command_allowlist")
+    if not table:
+        return False
+    known = {config.COMMAND_ALLOWLIST_STAMP, *config.COMMAND_ALLOWLIST_HISTORY}
+    return config.command_allowlist_hash(table) in known
+
+
 @app.command("init")
-def init() -> None:
+def init(
+    reset_allowlist: bool = Option(
+        False,
+        "--reset-allowlist",
+        help="Replace the command allowlist with the shipped defaults, "
+        "discarding your tables.",
+    ),
+) -> None:
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
     Generates the API token and records the model and executor settings.
+    Writes a default command allowlist when the config has none. An existing
+    one is kept, unless it matches a known shipped default set and the
+    replacement prompt is accepted; a kept table is stamped as reviewed.
+    --reset-allowlist restores the shipped defaults unconditionally.
     Verifies the database schema, migrating it to this Faberon version
     when needed.
     """
@@ -359,6 +443,27 @@ def init() -> None:
     if existing:
         echo(f"updating existing config at {path}")
     echo("press Enter to accept the proposed default shown in brackets []")
+    if reset_allowlist:
+        # Refilled with the shipped defaults and re-stamped below.
+        existing.pop("command_allowlist", None)
+    drifted = _compile_allowlist_notes(existing)
+    if drifted:
+        echo()
+        for line in drifted:
+            echo(line)
+        if _is_pristine_allowlist(existing):
+            answer = _ask(
+                "Replace your command_allowlist with the current defaults? [y/N]",
+                default="",
+                show_default=False,
+            )
+            if answer.strip().lower().startswith("y"):
+                # Refilled and re-stamped below.
+                del existing["command_allowlist"]
+        if "command_allowlist" in existing:
+            # Kept table: stamp it as reviewed.
+            existing["command_allowlist_stamp"] = config.COMMAND_ALLOWLIST_STAMP
+            echo("keeping your table, stamped as reviewed")
     pg_env = _get_postgres_env()
 
     db_default = (
@@ -367,9 +472,7 @@ def init() -> None:
         or config.DEFAULT_DB_URL
     )
     db_url = (
-        typer.prompt(
-            f"Postgres URL [{_redact(db_default)}]", default="", show_default=False
-        )
+        _ask(f"Postgres URL [{_redact(db_default)}]", default="", show_default=False)
         or db_default
     )
     if _probe_db(db_url) is not None:
@@ -406,11 +509,12 @@ def init() -> None:
         raise typer.Exit(code=2)
 
     token = existing.get("api_token") or config.generate_token()
-    model = typer.prompt(
+    model = _ask(
         "LLM model (for example openrouter:provider/model)",
         default=existing.get("model"),
     )
     env_values: dict[str, str] = dict(existing.get("env", {}))
+    notes: list[str] = []
     if model.startswith("openrouter:"):
         key = _prompt_secret(
             "OpenRouter API key", env_values.get("OPENROUTER_API_KEY", "")
@@ -418,7 +522,7 @@ def init() -> None:
         if key:
             env_values["OPENROUTER_API_KEY"] = key
     elif model.startswith("openai:"):
-        base = typer.prompt(
+        base = _ask(
             "OpenAI-compatible base URL",
             default=env_values.get("OPENAI_BASE_URL") or "",
         )
@@ -433,13 +537,13 @@ def init() -> None:
         provider = "model"
         if ":" in model:
             provider = model.split(":")[0]
-        echo(
+        notes.append(
             f"note: add the credentials needed for {provider!r} "
             "to the [env] section in the config file"
         )
 
     detected = "slurm" if shutil.which("sbatch") else "local"
-    executor = typer.prompt(
+    executor = _ask(
         "Executor (slurm or local)",
         default=existing.get("executor") or detected,
     )
@@ -457,17 +561,21 @@ def init() -> None:
             "executor": executor,
         }
     )
-    added = [key for key in _INIT_DEFAULTS if key not in existing]
-    for key, default in _INIT_DEFAULTS.items():
+    added = []
+    for key, default in _UNPROMPTED_SETTINGS.items():
+        if key not in existing:
+            added.append(key)
         values[key] = existing.get(key) or default
-    if existing and added:
-        echo(f"filled in new settings: {', '.join(added)}")
+    # A freshly written default table is stamped here; an existing table was
+    # stamped as reviewed in the drift check above.
+    if "command_allowlist" not in existing:
+        values["command_allowlist_stamp"] = config.COMMAND_ALLOWLIST_STAMP
     if executor == "slurm":
-        values["slurm_account"] = typer.prompt(
+        values["slurm_account"] = _ask(
             "Slurm account",
             default=existing.get("slurm_account"),
         )
-        values["slurm_gpus"] = typer.prompt(
+        values["slurm_gpus"] = _ask(
             "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
         )
     else:
@@ -475,7 +583,7 @@ def init() -> None:
         values.pop("slurm_gpus", None)
 
     while True:
-        root_input = typer.prompt(
+        root_input = _ask(
             "Experiment repo root (campaigns may only use repos under it)",
             default=existing.get("experiment_root") or config.DEFAULT_EXP_ROOT,
         )
@@ -485,8 +593,33 @@ def init() -> None:
         echo(f"{root} does not exist; enter an existing directory")
     values["experiment_root"] = str(root)
 
+    # The wizard must have set everything serve requires
+    missing = [key for key in _required_settings(executor) if not values.get(key)]
+    if missing:
+        echo(f"internal error: init did not set {', '.join(missing)}", err=True)
+        raise typer.Exit(code=2)
+
+    # With all answers in, write the config file.
+    echo()
+    if existing and added:
+        echo("filled in new settings:")
+        for key in added:
+            if key == "command_allowlist":
+                echo(f"  {key}: defaults for {len(values[key])} programs")
+            else:
+                echo(f"  {key} = {values[key]}")
+    echo()
     config.write(path, values, env_values)
     echo(f"wrote {path} (private to your user)")
+    echo(
+        "the command_allowlist tables in this file define which programs and "
+        "flags a campaign may run, and can be inspected/edited manually."
+    )
+
+    echo()
+    for note in notes:
+        echo(note)
+
     if executor == "slurm":
         image_path = Path(config.container_image()).expanduser()
         if not image_path.is_file():

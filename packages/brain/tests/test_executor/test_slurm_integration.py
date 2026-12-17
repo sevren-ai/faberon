@@ -77,7 +77,7 @@ def _request(
     # the job's repo and creates the scratch dir under it.
     return SubmitRequest.model_validate(
         {
-            "command": command,
+            "argv": shlex.split(command),
             "submission_key": key,
             "walltime": 10,
             # %j expands to the Slurm job id.

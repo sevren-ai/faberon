@@ -12,6 +12,7 @@ import type {
   CampaignCreated,
   CampaignInfo,
   FaberonEvent,
+  ProgramPolicy,
   StatusResponse,
   SuccessorCreate,
 } from "./types.js";
@@ -99,6 +100,11 @@ export class FaberonClient {
   /** GET /v0/campaigns: all campaigns with live status, oldest first. */
   listCampaigns(): Promise<CampaignInfo[]> {
     return this.request<CampaignInfo[]>("/v0/campaigns");
+  }
+
+  /** GET /v0/command-allowlist: the brain's effective command allowlist. */
+  getCommandAllowlist(): Promise<ProgramPolicy[]> {
+    return this.request<ProgramPolicy[]>("/v0/command-allowlist");
   }
 
   /** GET /v0/campaigns/{id}: one campaign's record and live status. */

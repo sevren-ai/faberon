@@ -9,8 +9,18 @@ from dbos import DBOS
 from ..executor import Executor, JobInfo, JobState, SubmitRequest, SubmitResult
 from ..ledger import Ledger
 from ..schema.events import Actor, Event, EventType
+from ..schema.plan import Command
 from .models import ExperimentResult, ExperimentSetup
 from .tree import ensure_exclude
+
+
+def _normalize_setup(setup: ExperimentSetup) -> ExperimentSetup:
+    """Replace a bare-string command with its validated structured form."""
+    if isinstance(setup.command, str):
+        return setup.model_copy(
+            update={"command": Command.model_validate(setup.command)}
+        )
+    return setup
 
 
 @DBOS.dbos_class()
@@ -30,7 +40,7 @@ class Runtime:
     @DBOS.step()
     def submit_step(
         self,
-        command: str,
+        argv: list[str],
         submission_key: str,
         walltime: int,
         repo_path: str,
@@ -42,7 +52,7 @@ class Runtime:
         _private_dir(output_path.parent)
         ensure_exclude(Path(repo_path), ".faberon/")
         request = SubmitRequest(
-            command=command,
+            argv=argv,
             submission_key=submission_key,
             walltime=walltime,
             gpus=gpus,
@@ -97,8 +107,9 @@ class Runtime:
     @DBOS.workflow()
     def run_experiment(self, setup: ExperimentSetup) -> ExperimentResult:
         """Run one experiment durably: submit, poll, parse, judge, record."""
+        setup = _normalize_setup(setup)
         submitted = self.submit_step(
-            setup.command,
+            setup.command.argv,
             setup.submission_key,
             setup.walltime,
             setup.repo_path,
@@ -116,7 +127,7 @@ class Runtime:
                     "job_id": job_id,
                     "index": setup.index,
                     "sha": setup.sha,
-                    "command": setup.command,
+                    "command": setup.command.argv,
                 },
             )
         )
@@ -146,7 +157,7 @@ class Runtime:
                     "job_id": job_id,
                     "index": setup.index,
                     "sha": setup.sha,
-                    "command": setup.command,
+                    "command": setup.command.argv,
                     "state": info.state.value,
                     "exit_code": info.exit_code,
                     "elapsed_seconds": info.elapsed_seconds,
