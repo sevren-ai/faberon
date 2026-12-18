@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from .. import config
 from .protocol import (
     JobInfo,
     JobState,
@@ -257,11 +258,16 @@ class SlurmExecutor:
             scratch=str(scratch),
             readonly_mounts=tuple(request.readonly_mounts),
         )
-        env = None
+        # Scrub the provider keys in [env]
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in config.env_table()
+        }
         if gpus > 0:
             # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
             # submission environment, so the value must be present there.
-            env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "all"}
+            env["NVIDIA_VISIBLE_DEVICES"] = "all"
         # The working directory is the snapshot
         result = subprocess.run(
             _render_sbatch(

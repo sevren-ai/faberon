@@ -12,6 +12,7 @@ import subprocess
 
 import pytest
 
+from faberon import config
 from faberon.executor import JobState
 from faberon.executor.protocol import JobInfo, SubmitRequest
 from faberon.executor.slurm import (
@@ -293,6 +294,45 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
     scratch = repo / ".faberon" / "scratch" / "k1"
     assert f"export UV_CACHE_DIR={scratch}/.uv-cache" in script
     assert "exec unshare -n uv run --frozen train.py" in script
+
+
+def test_submit_scrubs_env(tmp_path, monkeypatch):
+    """The job environment never carries the config's [env] credentials."""
+    repo = make_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor("minerva", container_image=str(image))
+    monkeypatch.setattr(config, "env_table", lambda: {"OPENROUTER_API_KEY": "x"})
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    monkeypatch.setenv("KEEP_ME", "1")
+    real_run = subprocess.run
+    envs: list[dict] = []
+
+    def fake_run(args, **kwargs):
+        if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
+            if args[0] == "sbatch":
+                envs.append(kwargs["env"])
+            stdout = "424242\n" if args[0] == "sbatch" else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        # git/tar for the snapshot export run for real.
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    request = SubmitRequest(
+        argv=["python3", "train.py"],
+        submission_key="k1",
+        walltime=10,
+        output_path=str(repo / ".faberon" / "k1.out"),
+        cwd=str(repo),
+        sha=sha,
+    )
+    executor.submit(request)
+
+    env = envs[-1]
+    assert "OPENROUTER_API_KEY" not in env
+    assert env["KEEP_ME"] == "1"
+    assert env["NVIDIA_VISIBLE_DEVICES"] == "all"
 
 
 @pytest.mark.parametrize(

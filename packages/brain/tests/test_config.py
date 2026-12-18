@@ -106,6 +106,12 @@ def test_container_image(config_file):
     assert config.container_image() == "/images/faberon.sqsh"
 
 
+def test_env_table(config_file):
+    """The [env] table reads back as string values."""
+    config_file.write_text('[env]\nKEY = "value"\n')
+    assert config.env_table() == {"KEY": "value"}
+
+
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
     """The [env] table fills in unset variables and leaves set ones alone."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)

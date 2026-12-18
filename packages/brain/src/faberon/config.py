@@ -278,6 +278,11 @@ def api_url() -> str:
     return f"http://{host()}:{port()}"
 
 
+def env_table() -> dict[str, str]:
+    """The credentials in the config file's ``[env]`` table."""
+    return {key: str(value) for key, value in load().get("env", {}).items()}
+
+
 def apply_env() -> None:
     """Export the config file's ``[env]`` table, keeping variables already set."""
     for key, value in load().get("env", {}).items():
