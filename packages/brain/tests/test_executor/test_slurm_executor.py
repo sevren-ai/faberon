@@ -25,6 +25,7 @@ from faberon.executor.slurm import (
     _render_sbatch,
     _render_script,
 )
+from faberon.executor.snapshot import export_snapshot
 
 from ..conftest import _git, make_repo
 
@@ -339,6 +340,25 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     assert "OPENROUTER_API_KEY" not in env
     assert env["KEEP_ME"] == "1"
     assert env["NVIDIA_VISIBLE_DEVICES"] == "all"
+
+
+def test_cleanup(tmp_path):
+    """Cleanup drops the snapshot and the uv cache; scratch outputs stay."""
+    repo = make_repo(tmp_path)
+    snapshot = export_snapshot(repo, _git(repo, "rev-parse", "HEAD"), "k1")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor("minerva", container_image=str(image))
+    scratch = repo / ".faberon" / "scratch" / "k1"
+    cache = scratch / ".uv-cache"
+    cache.mkdir(parents=True)
+    (scratch / "result.txt").write_text("keep me\n")
+
+    executor.cleanup(cwd=str(repo), submission_key="k1")
+
+    assert not snapshot.exists()
+    assert not cache.exists()
+    assert (scratch / "result.txt").read_text() == "keep me\n"
 
 
 def test_submit_interpreter_mismatch(tmp_path, monkeypatch):

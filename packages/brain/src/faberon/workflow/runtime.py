@@ -69,13 +69,8 @@ class Runtime:
 
     @DBOS.step()
     def cleanup_snapshot_step(self, repo_path: str, submission_key: str) -> None:
-        """Drop the job's disposable repo snapshot. Never fails the experiment."""
-        try:
-            self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
-        except OSError as e:
-            logger.warning(
-                "could not remove the snapshot for %s: %s", submission_key, e
-            )
+        """Drop the job's disposable snapshot and uv cache."""
+        self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
 
     @DBOS.step()
     def status_step(self, job_id: str) -> JobInfo:
@@ -132,6 +127,27 @@ class Runtime:
             setup.gpus,
             setup.readonly_mounts,
         )
+        job_id = submitted.job_id
+        try:
+            return self._run_after_submit(setup, submitted)
+        except Exception:
+            self._cleanup_if_terminal(job_id, setup.repo_path, setup.submission_key)
+            raise
+
+    def _cleanup_if_terminal(
+        self, job_id: str, repo_path: str, submission_key: str
+    ) -> None:
+        """Best-effort cleanup on the error path; only when the job is terminal."""
+        try:
+            if self.executor.get_status(job_id).state.is_terminal:
+                self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
+        except Exception:  # cleanup must never mask the original error
+            logger.warning("snapshot cleanup for %s skipped", submission_key)
+
+    def _run_after_submit(
+        self, setup: ExperimentSetup, submitted: SubmitResult
+    ) -> ExperimentResult:
+        """Record, poll, clean up, parse, judge, record: everything post-submit."""
         job_id = submitted.job_id
         self.record_event_step(
             Event(

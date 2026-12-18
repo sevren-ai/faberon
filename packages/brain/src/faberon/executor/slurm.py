@@ -23,6 +23,12 @@ from .snapshot import export_snapshot, remove_snapshot
 # Prefix keeps Faberon job names apart from unrelated jobs on a shared cluster
 JOB_NAME_PREFIX = "faberon:"
 
+
+def _get_scratch(repo: Path, submission_key: str) -> Path:
+    """The job's writable scratch dir: outputs and the uv cache."""
+    return repo / ".faberon" / "scratch" / _sanitize_job_id(submission_key)
+
+
 logger = logging.getLogger(__name__)
 
 # Slurm states grouped by how they map onto JobState
@@ -238,12 +244,7 @@ class SlurmExecutor:
         existing = self._find_job_by_name(job_name)
         if existing is not None:
             return SubmitResult(job_id=existing, gpus=gpus, walltime=walltime)
-        scratch = (
-            Path(request.cwd)
-            / ".faberon"
-            / "scratch"
-            / _sanitize_job_id(request.submission_key)
-        )
+        scratch = _get_scratch(Path(request.cwd), request.submission_key)
         # Scratch holds the job's outputs and its uv cache; private to the
         # submitting user.
         scratch.mkdir(parents=True, exist_ok=True)
@@ -305,8 +306,12 @@ class SlurmExecutor:
         return self._get_sacct_state(job_id)
 
     def cleanup(self, *, cwd: str, submission_key: str) -> None:
-        """Remove the job's repo snapshot. Scratch and the job log stay."""
+        """Remove the job's snapshot and uv cache. Scratch outputs and the log stay."""
         remove_snapshot(Path(cwd), submission_key)
+        shutil.rmtree(
+            _get_scratch(Path(cwd), submission_key) / ".uv-cache",
+            ignore_errors=True,
+        )
 
     def cancel(self, job_id: str) -> None:
         result = subprocess.run(["scancel", job_id], capture_output=True, text=True)
