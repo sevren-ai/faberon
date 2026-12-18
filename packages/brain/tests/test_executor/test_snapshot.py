@@ -163,6 +163,27 @@ def test_export_sync_failure(tmp_path, monkeypatch):
     assert list(final.parent.iterdir()) == []
 
 
+def test_export_timeouts(tmp_path, monkeypatch):
+    """The archive extract and the uv sync carry timeouts: no wedged submit."""
+    repo = make_repo(tmp_path)
+    sha = _commit_deps(repo)
+    real_run = subprocess.run
+    run_kwargs: dict[str, dict] = {}
+
+    def fake_run(args, **kwargs):
+        if args[0] == "tar":
+            run_kwargs["tar"] = kwargs
+            return real_run(args, **kwargs)
+        run_kwargs["sync"] = kwargs
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("faberon.executor.snapshot.subprocess.run", fake_run)
+    export_snapshot(repo, sha, "k")
+
+    assert "timeout" in run_kwargs["tar"]
+    assert "timeout" in run_kwargs["sync"]
+
+
 def test_export_no_uv(tmp_path, monkeypatch):
     """A locked repo with no uv on the login node fails with a clear message."""
     repo = make_repo(tmp_path)

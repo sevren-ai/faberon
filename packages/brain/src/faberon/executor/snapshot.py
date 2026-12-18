@@ -22,6 +22,10 @@ from pathlib import Path
 from .. import config
 from .protocol import _sanitize_job_id
 
+# Network and disk I/O during export must never wedge a submit forever.
+_EXTRACT_TIMEOUT_S = 300
+_SYNC_TIMEOUT_S = 900
+
 
 def _sync_dependencies(snapshot: Path) -> None:
     """Install the repo's locked environment into the snapshot's .venv.
@@ -46,21 +50,25 @@ def _sync_dependencies(snapshot: Path) -> None:
             "the repo has a uv.lock but no uv is on PATH on the login node: "
             "install uv so submit can sync the environment"
         )
-    result = subprocess.run(
-        [
-            uv,
-            "sync",
-            "--locked",
-            "--no-build",
-            "--no-install-project",
-            "--link-mode=copy",
-            "--python",
-            config.job_python(),
-        ],
-        cwd=snapshot,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [
+                uv,
+                "sync",
+                "--locked",
+                "--no-build",
+                "--no-install-project",
+                "--link-mode=copy",
+                "--python",
+                config.job_python(),
+            ],
+            cwd=snapshot,
+            capture_output=True,
+            text=True,
+            timeout=_SYNC_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"uv sync timed out after {_SYNC_TIMEOUT_S}s") from None
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"uv sync failed: {detail}")
@@ -100,16 +108,29 @@ def export_snapshot(repo: Path, sha: str, submission_key: str) -> Path:
     final.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".{final.name}-", dir=final.parent))
     try:
-        archive = subprocess.run(
+        # Stream the archive into tar instead of buffering it in memory
+        with subprocess.Popen(
             ["git", "-C", str(repo), "archive", "--format=tar", sha],
-            capture_output=True,
-        )
-        if archive.returncode != 0:
-            detail = archive.stderr.decode(errors="replace").strip()
-            raise RuntimeError(f"git archive failed: {detail}")
-        extract = subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive.stdout)
-        if extract.returncode != 0:
-            raise RuntimeError("tar failed to extract the commit archive")
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as archive:
+            try:
+                extract = subprocess.run(
+                    ["tar", "-x", "-C", str(tmp)],
+                    stdin=archive.stdout,
+                    timeout=_EXTRACT_TIMEOUT_S,
+                )
+            except subprocess.TimeoutExpired:
+                archive.kill()
+                raise RuntimeError(
+                    f"tar extract timed out after {_EXTRACT_TIMEOUT_S}s"
+                ) from None
+            _, archive_err = archive.communicate()
+            if archive.returncode != 0:
+                detail = archive_err.decode(errors="replace").strip()
+                raise RuntimeError(f"git archive failed: {detail}")
+            if extract.returncode != 0:
+                raise RuntimeError("tar failed to extract the commit archive")
         _sync_dependencies(tmp)
         _rewrite_shebangs(tmp / ".venv", repo / ".venv")
         # The stacked scratch bind needs its destination inside the snapshot.
