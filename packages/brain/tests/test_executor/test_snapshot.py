@@ -187,3 +187,22 @@ def test_export_real_uv(tmp_path):
 
     assert (snap / ".venv").is_dir()
     assert (snap / ".venv" / "bin" / "python").exists()
+
+
+def test_export_console_scripts(tmp_path):
+    """Console-script shebangs resolve in the job: at {repo}/.venv, not the temp dir."""
+    if shutil.which("uv") is None or not Path("/usr/bin/python3").exists():
+        pytest.skip("needs uv and /usr/bin/python3 on this machine")
+    repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "t"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
+        'dependencies = ["markdown>=3"]\n'
+    )
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "deps")
+
+    snap = export_snapshot(repo, _head(repo), "k")
+
+    shebang = (snap / ".venv" / "bin" / "markdown_py").read_text().splitlines()[0]
+    assert shebang == f"#!{repo}/.venv/bin/python"

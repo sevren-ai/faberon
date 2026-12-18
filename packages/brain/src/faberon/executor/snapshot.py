@@ -66,6 +66,22 @@ def _sync_dependencies(snapshot: Path) -> None:
         raise RuntimeError(f"uv sync failed: {detail}")
 
 
+def _rewrite_shebangs(venv: Path, job_venv: Path) -> None:
+    """Point console-script shebangs at the venv's job-visible location."""
+    bindir = venv / "bin"
+    if not bindir.is_dir():
+        return
+    old = str(venv)
+    for script in bindir.iterdir():
+        if script.is_symlink() or not script.is_file():
+            continue
+        lines = script.read_text().splitlines(keepends=True)
+        if not lines or not lines[0].startswith("#!") or old not in lines[0]:
+            continue
+        lines[0] = lines[0].replace(old, str(job_venv))
+        script.write_text("".join(lines))
+
+
 def _get_snapshot_path(repo: Path, submission_key: str) -> Path:
     """The job's snapshot directory, on the same filesystem as the repo."""
     return repo / ".faberon" / "snapshots" / _sanitize_job_id(submission_key)
@@ -95,6 +111,7 @@ def export_snapshot(repo: Path, sha: str, submission_key: str) -> Path:
         if extract.returncode != 0:
             raise RuntimeError("tar failed to extract the commit archive")
         _sync_dependencies(tmp)
+        _rewrite_shebangs(tmp / ".venv", repo / ".venv")
         # The stacked scratch bind needs its destination inside the snapshot.
         target_dir = tmp / ".faberon" / "scratch" / _sanitize_job_id(submission_key)
         target_dir.mkdir(parents=True)
