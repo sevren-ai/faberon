@@ -133,6 +133,23 @@ def test_export_syncs_uv(tmp_path, monkeypatch):
     assert "/usr/bin/python3" in sync
 
 
+def test_export_interpreter(tmp_path, monkeypatch):
+    """The sync pins the configured job_python, not a hardcoded path."""
+    repo = make_repo(tmp_path)
+    sha = _commit_deps(repo)
+    fake = _UvFake()
+    monkeypatch.setattr("faberon.executor.snapshot.subprocess.run", fake)
+    monkeypatch.setattr(
+        "faberon.executor.snapshot.config.job_python", lambda: "/opt/python3.13"
+    )
+
+    export_snapshot(repo, sha, "k")
+
+    [sync] = fake.calls
+    assert "/opt/python3.13" in sync
+    assert "/usr/bin/python3" not in sync
+
+
 def test_export_sync_failure(tmp_path, monkeypatch):
     """A failed sync raises; neither the final dir nor a temp sibling survives."""
     repo = make_repo(tmp_path)

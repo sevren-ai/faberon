@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .. import config
+from .. import image as image_mod
 from .protocol import (
     JobInfo,
     JobState,
@@ -247,6 +248,12 @@ class SlurmExecutor:
         # submitting user.
         scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(scratch, 0o700)
+        # The sync creates the venv with the login node's interpreter; the
+        # job runs it with the image's. Fail loudly when they do not match.
+        job_python = config.job_python()
+        image_mod.check_job_interpreter(
+            job_python, Path(self._container_image), dict(os.environ)
+        )
         # The job sees a disposable snapshot of its commit, never the live repo.
         snapshot = export_snapshot(
             Path(request.cwd), request.sha, request.submission_key

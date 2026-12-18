@@ -265,6 +265,9 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
     image = tmp_path / "img.sqsh"
     image.touch()
     executor = SlurmExecutor("minerva", container_image=str(image))
+    monkeypatch.setattr(
+        "faberon.executor.slurm.image_mod.check_job_interpreter", lambda *a: None
+    )
     real_run = subprocess.run
     calls: list[list[str]] = []
 
@@ -303,6 +306,9 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     image = tmp_path / "img.sqsh"
     image.touch()
     executor = SlurmExecutor("minerva", container_image=str(image))
+    monkeypatch.setattr(
+        "faberon.executor.slurm.image_mod.check_job_interpreter", lambda *a: None
+    )
     monkeypatch.setattr(config, "env_table", lambda: {"OPENROUTER_API_KEY": "x"})
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("KEEP_ME", "1")
@@ -333,6 +339,43 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     assert "OPENROUTER_API_KEY" not in env
     assert env["KEEP_ME"] == "1"
     assert env["NVIDIA_VISIBLE_DEVICES"] == "all"
+
+
+def test_submit_interpreter_mismatch(tmp_path, monkeypatch):
+    """A mismatched login-node interpreter fails the submit before sbatch."""
+    repo = make_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor("minerva", container_image=str(image))
+
+    def _mismatch(*a):
+        raise RuntimeError("3.14 on the login node but 3.9 in img.sqsh")
+
+    monkeypatch.setattr(
+        "faberon.executor.slurm.image_mod.check_job_interpreter", _mismatch
+    )
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+
+    def fake_run(args, **kwargs):
+        if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
+            calls.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    request = SubmitRequest(
+        argv=["python3", "train.py"],
+        submission_key="k1",
+        walltime=10,
+        output_path=str(repo / ".faberon" / "k1.out"),
+        cwd=str(repo),
+        sha=sha,
+    )
+    with pytest.raises(RuntimeError, match="3.14 on the login node"):
+        executor.submit(request)
+    assert "sbatch" not in [c[0] for c in calls]
 
 
 @pytest.mark.parametrize(

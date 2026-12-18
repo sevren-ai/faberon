@@ -27,6 +27,7 @@ DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
 DEFAULT_EXP_ROOT = os.path.expanduser("~")
 DEFAULT_CONTAINER_IMAGE = os.path.join(DEFAULT_STATE_DIR, "faberon.sqsh")
+DEFAULT_JOB_PYTHON = "/usr/bin/python3"
 # One entry per program a plan's command may use; the fields mirror
 # schema.plan.ProgramPolicy. Anything not listed here is rejected.
 DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
@@ -257,6 +258,11 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
 def container_image() -> str:
     """The image file Slurm jobs run in: the configured path, or the default."""
     return _get("container_image") or DEFAULT_CONTAINER_IMAGE
+
+
+def job_python() -> str:
+    """The interpreter the dependency sync pins, or the default /usr/bin/python3."""
+    return _get("job_python") or DEFAULT_JOB_PYTHON
 
 
 def readonly_root() -> str | None:

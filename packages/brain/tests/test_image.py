@@ -7,6 +7,7 @@ Containerfile's FROM/RUN with create/start/export alone.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,10 +18,12 @@ from faberon.image import (
     _enroot_build,
     _get_builder,
     _get_default_containerfile,
+    _get_image_python_version,
     _parse_containerfile,
     _render_no_builder_message,
     _write_file_hash,
     build_image,
+    check_job_interpreter,
     image_is_current,
     resolve_containerfile,
 )
@@ -154,6 +157,57 @@ def test_build_image_comparison(tmp_path, monkeypatch):
     build_image(containerfile, output)
     assert image_is_current(containerfile, output)
     assert not image_is_current(other, output)
+
+
+def test_image_python_probed(tmp_path, monkeypatch):
+    """The image probe runs once; the recorded version answers afterwards."""
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, "3.12\n", "")
+
+    monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
+    assert _get_image_python_version(image, "/usr/bin/python3", {}) == "3.12"
+    assert _get_image_python_version(image, "/usr/bin/python3", {}) == "3.12"
+    assert len(calls) == 1
+    assert calls[0][:2] == ["enroot", "start"]
+    assert image.with_name("img.sqsh.python-version").read_text().strip() == "3.12"
+
+
+def test_image_python_version_missing(tmp_path, monkeypatch):
+    """An image without the configured interpreter fails with a clear error."""
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    monkeypatch.setattr(
+        "faberon.image.subprocess.run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 1, "", "not found"),
+    )
+    with pytest.raises(RuntimeError, match="no usable interpreter"):
+        _get_image_python_version(image, "/usr/bin/python3", {})
+
+
+def test_check_job_interpreter(tmp_path, monkeypatch):
+    """Match passes silently; mismatch names both versions and the config key."""
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    host = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
+        ],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    monkeypatch.setattr("faberon.image._get_image_python_version", lambda *a: host)
+    check_job_interpreter(sys.executable, image, {})  # match: no error
+
+    monkeypatch.setattr("faberon.image._get_image_python_version", lambda *a: "3.9")
+    with pytest.raises(RuntimeError, match="job_python"):
+        check_job_interpreter(sys.executable, image, {})
 
 
 def test_as_uri():

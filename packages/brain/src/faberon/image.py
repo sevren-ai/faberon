@@ -307,6 +307,56 @@ def build_image(containerfile: Path, output: Path) -> None:
     _write_file_hash(containerfile, output)
 
 
+_VERSION_PROBE = "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"
+
+
+def _get_image_python_version(image: Path, job_python: str, env: dict[str, str]) -> str:
+    """The image's Python major.minor, probed once and cached next to the image."""
+    version_file = image.with_name(image.name + ".python-version")
+    if version_file.is_file():
+        return version_file.read_text().strip()
+    result = subprocess.run(
+        ["enroot", "start", str(image), job_python, "-c", _VERSION_PROBE],
+        capture_output=True,
+        text=True,
+        env={**env, "NVIDIA_VISIBLE_DEVICES": "void"},
+    )
+    version = result.stdout.strip()
+    if result.returncode != 0 or not version:
+        detail = result.stderr.strip() or "no interpreter output"
+        raise RuntimeError(
+            f"no usable interpreter at {job_python} in the job image {image}: {detail}"
+        )
+    version_file.write_text(version + "\n")
+    return version
+
+
+def check_job_interpreter(job_python: str, image: Path, env: dict[str, str]) -> None:
+    """Fail loudly when the login node's interpreter does not match the image's.
+
+    The submit-time sync creates the venv with the login node's interpreter;
+    the job runs it with the image's. A version mismatch yields a broken venv
+    with no other warning.
+    """
+    result = subprocess.run(
+        [job_python, "-c", _VERSION_PROBE], capture_output=True, text=True
+    )
+    host = result.stdout.strip()
+    if result.returncode != 0 or not host:
+        raise RuntimeError(
+            f"job_python {job_python} is not usable on the login node: "
+            f"{result.stderr.strip() or 'no interpreter output'}"
+        )
+    image_version = _get_image_python_version(image, job_python, env)
+    if host != image_version:
+        raise RuntimeError(
+            f"job_python {job_python} is Python {host} on the login node but "
+            f"{image_version} in {image.name}: the synced environment would "
+            "not match the job interpreter. Set job_python to an interpreter "
+            "at the same version on both sides."
+        )
+
+
 def register_in_config(output: Path) -> bool:
     """Write container_image into the config unless already set. True if written."""
     if config.load().get("container_image"):

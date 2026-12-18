@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .. import config
 from .protocol import _sanitize_job_id
 
 
@@ -54,7 +55,7 @@ def _sync_dependencies(snapshot: Path) -> None:
             "--no-install-project",
             "--link-mode=copy",
             "--python",
-            "/usr/bin/python3",
+            config.job_python(),
         ],
         cwd=snapshot,
         capture_output=True,

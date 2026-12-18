@@ -112,6 +112,13 @@ def test_env_table(config_file):
     assert config.env_table() == {"KEY": "value"}
 
 
+def test_job_python(config_file):
+    """The configured interpreter wins; unset, /usr/bin/python3 applies."""
+    assert config.job_python() == "/usr/bin/python3"
+    config_file.write_text('job_python = "/usr/local/bin/python3.13"\n')
+    assert config.job_python() == "/usr/local/bin/python3.13"
+
+
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
     """The [env] table fills in unset variables and leaves set ones alone."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
