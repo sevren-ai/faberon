@@ -625,12 +625,11 @@ def init(
         if not image_path.is_file():
             echo(
                 "no container image yet; the default is the lighter Python "
-                "image (docs/containerfiles/Containerfile.python)"
+                "image (Containerfile.python)"
             )
             echo(
                 "for CUDA campaigns, build the union variant afterwards: "
-                "faberon image build --containerfile "
-                "docs/containerfiles/Containerfile.python-cuda"
+                "faberon image build --containerfile Containerfile.python-cuda"
             )
             if typer.confirm("Build the lighter Python image now?", default=True):
                 try:
@@ -643,8 +642,7 @@ def init(
             else:
                 echo(
                     "build it later with: faberon image build "
-                    "(optionally --containerfile "
-                    "docs/containerfiles/Containerfile.python-cuda)"
+                    "(optionally --containerfile Containerfile.python-cuda)"
                 )
     echo("start the server with: faberon serve")
 
@@ -933,9 +931,11 @@ def image_build(
     ),
 ) -> None:
     """Build the job image and register it as container_image."""
+    containerfile = image_mod.resolve_containerfile(containerfile)
     if not containerfile.is_file():
         echo(
-            f"no {containerfile}: pass --containerfile, or build from a repo checkout",
+            f"no {containerfile}: pass --containerfile with an existing file "
+            "or a packaged name",
             err=True,
         )
         raise typer.Exit(code=2)

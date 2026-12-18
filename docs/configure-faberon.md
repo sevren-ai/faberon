@@ -77,9 +77,9 @@ Drift handling for the default tables:
 faberon image build
 ```
 
-- Builds the job image from the reference [Containerfile.python](containerfiles/Containerfile.python) with docker, podman, or enroot; converts it for the cluster; writes `container_image` into the config.
+- Builds the job image from the reference [Containerfile.python](../packages/brain/src/faberon/containerfiles/Containerfile.python) (packaged with the brain) with docker, podman, or enroot; converts it for the cluster; writes `container_image` into the config.
 - `faberon init` offers to run it. Re-run it whenever the Containerfile changes.
-- One image per deployment: the union of the toolchains your campaigns use. For CUDA, build the bigger variant: `faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB). Per-campaign images are future work; see [future.md](design/future.md).
+- One image per deployment: the union of the toolchains your campaigns use. For CUDA, build the bigger variant: `faberon image build --containerfile Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB). Per-campaign images are future work; see [future.md](design/future.md).
 - No image builder on the machine: the command prints a build-elsewhere recipe (see [internals.md](internals.md)).
 
 What a job sees inside the container:

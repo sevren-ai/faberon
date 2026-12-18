@@ -396,6 +396,29 @@ def test_image_build_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "up to date" in result.output
 
 
+def test_image_build_packaged_name(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A packaged name resolves into the package: no checkout needed."""
+    from faberon import image as image_mod
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("")
+    monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "o.sqsh"))
+    seen = []
+    monkeypatch.setattr(
+        image_mod,
+        "build_image",
+        lambda containerfile, output: seen.append(containerfile),
+    )
+    result = runner.invoke(
+        cli.app, ["image", "build", "--containerfile", "Containerfile.python-cuda"]
+    )
+    assert result.exit_code == 0
+    assert seen == [
+        image_mod.default_containerfile().parent / "Containerfile.python-cuda"
+    ]
+
+
 def test_serve_executor_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The executor comes from the config file."""
     captured = _serve_setup(tmp_path, monkeypatch, 'executor = "local"\n')

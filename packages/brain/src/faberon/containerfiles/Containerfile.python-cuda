@@ -1,7 +1,7 @@
 # Union toolchain for mixed Python + CUDA campaigns: the CUDA toolkit is
 # baked in, Python and uv ride along. Bigger than Containerfile.python
 # (~3-5 GB), so it is opt-in: build with
-#   faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda
+#   faberon image build --containerfile Containerfile.python-cuda
 #
 # The driver comes from the host via the NVIDIA hook at job runtime; the
 # toolkit (nvcc, headers, cudart) is baked in because jobs have no network.

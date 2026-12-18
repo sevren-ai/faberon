@@ -1,7 +1,7 @@
 """Build and register the Slurm job image.
 
-The image is built once per deployment from a Containerfile under
-docs/containerfiles/ (the lighter Containerfile.python by default;
+The image is built once per deployment from a Containerfile packaged with
+the brain (the lighter Containerfile.python by default;
 Containerfile.python-cuda adds the CUDA toolkit), then converted with
 enroot into the squashfs the cluster mounts. Jobs run with no network, so
 the toolchain belongs to the Containerfile, not to install steps at job
@@ -26,14 +26,23 @@ class ImageBuildError(RuntimeError):
     """The build could not run here; the message carries the manual route."""
 
 
+def _packaged_containerfiles() -> Path:
+    """The Containerfiles shipped inside the installed package."""
+    return Path(__file__).resolve().parent / "containerfiles"
+
+
 def default_containerfile() -> Path:
-    """The lighter reference Containerfile"""
-    return (
-        Path(__file__).resolve().parents[4]
-        / "docs"
-        / "containerfiles"
-        / "Containerfile.python"
-    )
+    """The lighter reference Containerfile."""
+    return _packaged_containerfiles() / "Containerfile.python"
+
+
+def resolve_containerfile(value: str | Path) -> Path:
+    """Resolve a --containerfile value: a bare name names a packaged file."""
+    path = Path(value)
+    packaged = _packaged_containerfiles() / path.name
+    if path.parent == Path(".") and packaged.is_file():
+        return packaged
+    return path
 
 
 def _builder() -> tuple[list[str], str, dict[str, str]] | None:
@@ -83,7 +92,8 @@ def _no_builder_message(output: Path) -> str:
         f"{hint}"
         "build on a machine that has one, copy the archive over, and import it:\n"
         "  there: podman build -t faberon-image:local \\\n"
-        "           -f docs/containerfiles/Containerfile.python docs/ && \\\n"
+        f"           -f {default_containerfile()} "
+        f"{default_containerfile().parent} && \\\n"
         "         podman save -o faberon-image.tar faberon-image:local\n"
         f"  here:  enroot import -o {output} docker-archive://faberon-image.tar"
     )

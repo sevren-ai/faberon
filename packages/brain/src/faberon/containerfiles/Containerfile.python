@@ -1,10 +1,6 @@
 # Reference image for Faberon's Slurm job containers: the lighter default
-# (Python + uv).
-#
-# Build (on the login node, or anywhere with a builder):
-#   docker build -t faberon-image:local -f docs/Containerfile docs/
-# Import (on the login node):
-#   enroot import -o ~/.local/share/faberon/faberon.sqsh dockerd://faberon-image:local
+# (Python + uv). Packaged with the brain; build with `faberon image build`,
+# or copy it out, edit it to your toolchain, and pass --containerfile.
 #
 # Jobs run with no network: everything the experiment needs at runtime
 # must be installed here, at build time. Larger toolchains (torch, CUDA

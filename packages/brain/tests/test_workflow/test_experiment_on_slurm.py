@@ -75,7 +75,7 @@ def cuda_image() -> str:
     if not image.is_file():
         pytest.skip(
             f"no CUDA image at {image}: build it with `faberon image build "
-            "--containerfile docs/containerfiles/Containerfile.python-cuda`"
+            "--containerfile Containerfile.python-cuda`"
         )
     if not shutil.which("enroot"):
         pytest.skip("no enroot on the login node")
@@ -102,7 +102,7 @@ def cuda_image() -> str:
     if probe.returncode != 0:
         pytest.skip(
             f"no nvcc in {image}: build the CUDA variant with `faberon image "
-            "build --containerfile docs/containerfiles/Containerfile.python-cuda`"
+            "build --containerfile Containerfile.python-cuda`"
         )
     return str(image)
 

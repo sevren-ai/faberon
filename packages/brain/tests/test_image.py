@@ -19,6 +19,7 @@ from faberon.image import (
     _parse_containerfile,
     build_image,
     default_containerfile,
+    resolve_containerfile,
 )
 
 _REFERENCE = (
@@ -75,12 +76,34 @@ def test_parse_rejects_missing_from(tmp_path):
 
 
 def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
-    """The reference Containerfile is found via the repo root, not the cwd."""
+    """The reference Containerfile ships in the package, independent of cwd."""
     monkeypatch.chdir(tmp_path)
     path = default_containerfile()
     assert path.name == "Containerfile.python"
     assert path.parent.name == "containerfiles"
     assert path.is_file()
+    assert (path.parent / "Containerfile.python-cuda").is_file()
+
+
+def test_resolve_containerfile_by_name():
+    """Bare names of the packaged Containerfiles resolve into the package."""
+    assert resolve_containerfile("Containerfile.python") == default_containerfile()
+    cuda = resolve_containerfile("Containerfile.python-cuda")
+    assert cuda.name == "Containerfile.python-cuda"
+    assert cuda.parent == default_containerfile().parent
+
+
+def test_resolve_containerfile_by_path(tmp_path):
+    """Anything with a directory component is taken as is, existing or not."""
+    assert resolve_containerfile(tmp_path / "Containerfile.python") == (
+        tmp_path / "Containerfile.python"
+    )
+    assert resolve_containerfile("missing/Containerfile.python") == Path(
+        "missing/Containerfile.python"
+    )
+    # pathlib normalizes ./ away, so this is a bare name: packaged, like the
+    # name alone.
+    assert resolve_containerfile("./Containerfile.python") == default_containerfile()
 
 
 def test_as_uri():
