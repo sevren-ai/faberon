@@ -202,6 +202,23 @@ def _create_rootfs(name: str, sqsh: Path, env: dict[str, str]) -> Path:
     return rootfs
 
 
+def _check_enroot_supports_digests(from_image: str, env: dict[str, str]) -> None:
+    """Digest-pinned base images need enroot 4.0.0 or newer to import."""
+    if "@sha256:" not in from_image:
+        return
+    result = subprocess.run(
+        ["enroot", "version"], capture_output=True, text=True, env=env
+    )
+    version = result.stdout.strip()
+    major = version.split(".", 1)[0]
+    if not major.isdigit() or int(major) < 4:
+        raise ImageBuildError(
+            "the Containerfile pins its base image by digest, which enroot "
+            f"imports only since 4.0.0; found {version or 'unknown'}. "
+            "Upgrade enroot, or build with docker or podman."
+        )
+
+
 def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> None:
     """Build with the enroot cycle: import, writable container, RUN, export.
 
@@ -210,6 +227,7 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
     (enroot uses the host network there).
     """
     from_image, runs = _parse_containerfile(containerfile)
+    _check_enroot_supports_digests(from_image, env)
     env = dict(env)
     env["NVIDIA_VISIBLE_DEVICES"] = "void"
     output.parent.mkdir(parents=True, exist_ok=True)

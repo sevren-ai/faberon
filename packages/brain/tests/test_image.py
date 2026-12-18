@@ -15,6 +15,7 @@ import pytest
 from faberon.image import (
     ImageBuildError,
     _as_uri,
+    _check_enroot_supports_digests,
     _enroot_build,
     _get_builder,
     _get_default_containerfile,
@@ -126,6 +127,27 @@ def test_packaged_containerfiles_enroot():
         from_image, runs = _parse_containerfile(path)
         assert from_image, path
         assert runs, path
+
+
+def test_enroot_enroot_v4(monkeypatch):
+    """Digest-pinned bases fail clearly below enroot 4.0.0; tag-only skips the probe."""
+    calls = []
+    version = "3.4.1\n"
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=version, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(ImageBuildError, match="4.0.0"):
+        _check_enroot_supports_digests("ubuntu:24.04@sha256:abc", {})
+    # enroot 4 imports digest refs.
+    version = "4.2.1\n"
+    _check_enroot_supports_digests("ubuntu:24.04@sha256:abc", {})
+    # A tag-only FROM never triggers the version probe.
+    calls.clear()
+    _check_enroot_supports_digests("ubuntu:24.04", {})
+    assert calls == []
 
 
 def test_containerfiles_build_inputs():
