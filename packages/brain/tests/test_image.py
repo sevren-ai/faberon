@@ -85,6 +85,14 @@ def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
     assert (path.parent / "Containerfile.python-cuda").is_file()
 
 
+def test_packaged_containerfiles_enroot():
+    """The shipped Containerfiles must build with the enroot backend: FROM/RUN only."""
+    for path in default_containerfile().parent.iterdir():
+        from_image, runs = _parse_containerfile(path)
+        assert from_image, path
+        assert runs, path
+
+
 def test_resolve_containerfile_by_name():
     """Bare names of the packaged Containerfiles resolve into the package."""
     assert resolve_containerfile("Containerfile.python") == default_containerfile()
