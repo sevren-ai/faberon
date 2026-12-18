@@ -128,6 +128,16 @@ def test_packaged_containerfiles_enroot():
         assert runs, path
 
 
+def test_containerfiles_build_inputs():
+    """The shipped Containerfiles pin every build input, so the image hash
+    covers them: the base image by digest, the uv installer by checksum."""
+    for path in _get_default_containerfile().parent.iterdir():
+        from_image, runs = _parse_containerfile(path)
+        assert "@sha256:" in from_image, path
+        install = next(r for r in runs if "install.sh" in r)
+        assert "sha256sum -c" in install, path
+
+
 def test_resolve_containerfile_by_name():
     """Bare names of the packaged Containerfiles resolve into the package."""
     assert resolve_containerfile("Containerfile.python") == _get_default_containerfile()

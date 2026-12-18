@@ -60,7 +60,7 @@ Four pieces: an **OCI image** is what `docker build` makes from a Containerfile 
 - **No build at all:** reference image plus a `readonly_mounts` wheel cache (`uv pip download` on any networked machine, `uv pip install --no-index --find-links /wheels` in the job). Toolchain belongs in the image; data belongs in mounts.
 - **Reuse:** an image for your toolchain already on the shared filesystem? Point `container_image` at it and skip the build.
 
-Rebuilds are the same command; the export renames atomically onto the image path, so jobs never see a partial image. Each build records the Containerfile's sha256 next to the image, and the build skips when it matches to avoid recreating the same one.
+Rebuilds are the same command; the export renames atomically onto the image path, so jobs never see a partial image. Each build records the Containerfile's sha256 next to the image, and the build skips when it matches to avoid recreating the same one. The hash covers the whole build: a pinned input only changes through a deliberate Containerfile edit.
 
 #### Verify
 
