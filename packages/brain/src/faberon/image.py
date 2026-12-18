@@ -111,8 +111,12 @@ def _parse_containerfile(containerfile: Path) -> tuple[str, list[str]]:
     logical: list[str] = []
     pending = ""
     for raw in containerfile.read_text().splitlines():
+        stripped = raw.strip()
+        # Drop comment lines first
+        if stripped.startswith("#"):
+            continue
         # strip collapses the leading indent of continuation lines.
-        line = pending + raw.strip()
+        line = pending + stripped
         if line.endswith("\\"):
             # rstrip drops any space before the backslash; the join adds one.
             pending = line[:-1].rstrip() + " "
@@ -123,7 +127,7 @@ def _parse_containerfile(containerfile: Path) -> tuple[str, list[str]]:
         logical.append(pending)
     for line in logical:
         line = line.strip()
-        if not line or line.startswith("#"):
+        if not line:
             continue
         head, _, rest = line.partition(" ")
         head = head.upper()
@@ -134,8 +138,16 @@ def _parse_containerfile(containerfile: Path) -> tuple[str, list[str]]:
                     "the enroot builder supports one FROM stage; "
                     "use docker or podman for multi-stage Containerfiles"
                 )
-            from_image = rest.split()[0]  # drop a trailing "AS name"
+            tokens = rest.split()
+            if tokens[0].startswith("--platform="):
+                tokens = tokens[1:]
+            from_image = tokens[0]  # drop a trailing "AS name"
         elif head == "RUN":
+            if rest.startswith("["):
+                raise ImageBuildError(
+                    "the enroot builder supports shell-form RUN only; "
+                    "use docker or podman for the exec form"
+                )
             runs.append(rest)
         else:
             raise ImageBuildError(

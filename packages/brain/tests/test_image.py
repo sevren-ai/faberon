@@ -68,6 +68,35 @@ def test_parse_rejects_unsupported(tmp_path):
         _parse_containerfile(path)
 
 
+def test_parse_drops_comments(tmp_path):
+    """A comment line inside a multi-line RUN is dropped, not joined in."""
+    body = (
+        "FROM ubuntu:24.04\n"
+        "RUN apt-get update && apt-get install -y \\\n"
+        "        ca-certificates \\\n"
+        "        # pin the version\n"
+        "        curl\n"
+    )
+    from_image, runs = _parse_containerfile(_containerfile(tmp_path, body))
+    assert from_image == "ubuntu:24.04"
+    assert runs == ["apt-get update && apt-get install -y ca-certificates curl"]
+
+
+def test_parse_from_with_platform(tmp_path):
+    """FROM --platform=<p> <image> resolves to the image, not the flag."""
+    from_image, _ = _parse_containerfile(
+        _containerfile(tmp_path, "FROM --platform=linux/amd64 ubuntu:24.04 AS base\n")
+    )
+    assert from_image == "ubuntu:24.04"
+
+
+def test_parse_rejects_exec_form_run(tmp_path):
+    """Exec-form RUN (a JSON argv) is rejected with a clear error."""
+    path = _containerfile(tmp_path, 'FROM ubuntu:24.04\nRUN ["python3", "train.py"]\n')
+    with pytest.raises(ImageBuildError, match="shell-form"):
+        _parse_containerfile(path)
+
+
 def test_parse_rejects_multi_stage(tmp_path):
     """A second FROM stage is beyond the enroot builder."""
     path = _containerfile(tmp_path, "FROM a\nFROM b\n")
