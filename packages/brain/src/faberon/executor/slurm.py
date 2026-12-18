@@ -249,29 +249,13 @@ class SlurmExecutor:
         # submitting user.
         scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(scratch, 0o700)
-        # A synced repo couples the login node's interpreter (uv sync) to the
-        # image's (the job's venv).
-        has_lock = (
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    request.cwd,
-                    "cat-file",
-                    "-e",
-                    f"{request.sha}:uv.lock",
-                ],
-                capture_output=True,
-            ).returncode
-            == 0
-        )
-        if has_lock:
-            image_mod.check_job_interpreter(
-                config.job_python(), Path(self._container_image), dict(os.environ)
-            )
         # The job sees a disposable snapshot of its commit, never the live repo.
         snapshot = export_snapshot(
             Path(request.cwd), request.sha, request.submission_key
+        )
+        # A uv.lock repo gets its environment synced inside the job image
+        image_mod.sync_in_image(
+            snapshot, Path(request.cwd), Path(self._container_image), dict(os.environ)
         )
         container = ContainerSpec(
             image=self._container_image,

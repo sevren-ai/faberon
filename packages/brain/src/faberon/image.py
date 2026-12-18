@@ -12,6 +12,7 @@ enroot cycle (create/start/export, user-space, no daemon at all).
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -343,62 +344,60 @@ def build_image(containerfile: Path, output: Path) -> None:
             Path(tmp).unlink(missing_ok=True)
             raise
     _write_file_hash(containerfile, output)
-    _get_python_version_path(output).unlink(missing_ok=True)
 
 
-_VERSION_PROBE = "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"
+_SYNC_TIMEOUT_S = 900
 
 
-def _get_python_version_path(image: Path) -> Path:
-    """The file caching the image's probed Python version."""
-    return image.with_name(image.name + ".python-version")
+def sync_in_image(snapshot: Path, repo: Path, image: Path, env: dict[str, str]) -> None:
+    """Build the repo's locked environment inside the job image.
 
-
-def _get_image_python_version(image: Path, job_python: str, env: dict[str, str]) -> str:
-    """The image's Python major.minor, probed once and cached next to the image."""
-    version_file = _get_python_version_path(image)
-    if version_file.is_file():
-        return version_file.read_text().strip()
-    result = subprocess.run(
-        ["enroot", "start", str(image), job_python, "-c", _VERSION_PROBE],
-        capture_output=True,
-        text=True,
-        env={**env, "NVIDIA_VISIBLE_DEVICES": "void"},
-    )
-    version = result.stdout.strip()
-    if result.returncode != 0 or not version:
-        detail = result.stderr.strip() or "no interpreter output"
-        raise RuntimeError(
-            f"no usable interpreter at {job_python} in the job image {image}: {detail}"
-        )
-    version_file.write_text(version + "\n")
-    return version
-
-
-def check_job_interpreter(job_python: str, image: Path, env: dict[str, str]) -> None:
-    """Fail loudly when the login node's interpreter does not match the image's.
-
-    The submit-time sync creates the venv with the login node's interpreter;
-    the job runs it with the image's. A version mismatch yields a broken venv
-    with no other warning.
+    The sync runs in a user-space enroot container with the snapshot mounted
+    at the repo's real path, so the venv is created by the image's own
+    interpreter at the job-visible path: no host interpreter coupling, no
+    shebang rewrite. The host network covers package downloads, and the
+    shared uv cache mounts at its real path to stay warm. ``--no-build``
+    keeps sdist code from executing anywhere; the synced tree is written by
+    the invoking user (no root remap). No-op for repos without a uv.lock.
     """
-    result = subprocess.run(
-        [job_python, "-c", _VERSION_PROBE], capture_output=True, text=True
-    )
-    host = result.stdout.strip()
-    if result.returncode != 0 or not host:
-        raise RuntimeError(
-            f"job_python {job_python} is not usable on the login node: "
-            f"{result.stderr.strip() or 'no interpreter output'}"
+    if not (snapshot / "uv.lock").is_file():
+        return
+    env = dict(env)
+    env["NVIDIA_VISIBLE_DEVICES"] = "void"
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "uv"
+    cache.mkdir(parents=True, exist_ok=True)
+    name = f"faberon-sync-{uuid.uuid4().hex[:8]}"
+    try:
+        _create_rootfs(name, image, env)
+        result = subprocess.run(
+            [
+                "enroot",
+                "start",
+                "-w",
+                name,
+                "-m",
+                f"{snapshot}:{repo}",
+                "-m",
+                f"{cache}:{cache}",
+                "sh",
+                "-c",
+                f"export UV_CACHE_DIR={shlex.quote(str(cache))}; "
+                f"cd {shlex.quote(str(repo))} && uv sync --locked --no-build "
+                "--no-install-project --link-mode=copy "
+                f"--python {shlex.quote(config.job_python())}",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=_SYNC_TIMEOUT_S,
         )
-    image_version = _get_image_python_version(image, job_python, env)
-    if host != image_version:
-        raise RuntimeError(
-            f"job_python {job_python} is Python {host} on the login node but "
-            f"{image_version} in {image.name}: the synced environment would "
-            "not match the job interpreter. Set job_python to an interpreter "
-            "at the same version on both sides."
-        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"uv sync timed out after {_SYNC_TIMEOUT_S}s") from None
+    finally:
+        subprocess.run(["enroot", "remove", "-f", name], capture_output=True, env=env)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"uv sync failed: {detail}")
 
 
 def register_in_config() -> bool:

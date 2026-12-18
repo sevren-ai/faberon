@@ -7,11 +7,11 @@ Containerfile's FROM/RUN with create/start/export alone.
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from faberon import config
 from faberon.image import (
     ImageBuildError,
     _as_uri,
@@ -19,15 +19,13 @@ from faberon.image import (
     _enroot_build,
     _get_builder,
     _get_default_containerfile,
-    _get_image_python_version,
-    _get_python_version_path,
     _parse_containerfile,
     _render_no_builder_message,
     _write_file_hash,
     build_image,
-    check_job_interpreter,
     image_is_current,
     resolve_containerfile,
+    sync_in_image,
 )
 
 _REFERENCE = (
@@ -222,79 +220,73 @@ def test_build_image_comparison(tmp_path, monkeypatch):
     assert not image_is_current(other, output)
 
 
-def test_build_image_invalidates_python_cache(tmp_path, monkeypatch):
-    """A rebuild drops the cached interpreter probe: the image changed."""
-    containerfile = tmp_path / "Containerfile"
-    containerfile.write_text("FROM ubuntu:24.04\n")
-    output = tmp_path / "out" / "img.sqsh"
-    monkeypatch.setattr(
-        "faberon.image._get_builder", lambda: (["podman"], "podman", {})
-    )
-    monkeypatch.setattr("faberon.image.shutil.which", lambda cmd: "/usr/bin/enroot")
+def test_sync_in_image_locked_sync(tmp_path, monkeypatch):
+    """The sync runs inside the image with the snapshot at the repo path."""
+    snapshot = tmp_path / "snap"
+    snapshot.mkdir()
+    (snapshot / "uv.lock").write_text("version = 1\n")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    repo = tmp_path / "repo"
+    calls = []
 
     def fake_run(args, **kwargs):
-        if args[:2] == ["enroot", "import"]:
-            Path(args[args.index("-o") + 1]).touch()
+        calls.append(list(args))
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
-    output.parent.mkdir(parents=True)
-    output.touch()
-    _get_python_version_path(output).write_text("3.12\n")
+    monkeypatch.setattr(
+        "faberon.image._create_rootfs", lambda name, img, env: tmp_path / name
+    )
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
-    build_image(containerfile, output)
-    assert not _get_python_version_path(output).exists()
+    sync_in_image(snapshot, repo, image, {})
+
+    start = next(a for a in calls if a[:2] == ["enroot", "start"])
+    assert f"{snapshot}:{repo}" in start
+    cache = tmp_path / "cache" / "uv"
+    assert f"{cache}:{cache}" in start
+    script = start[-1]
+    assert "uv sync --locked --no-build --no-install-project --link-mode=copy" in script
+    assert f"--python {config.job_python()}" in script
+    assert f"cd {repo}" in script
+    # The build container is removed afterwards.
+    assert [a for a in calls if a[:2] == ["enroot", "remove"]]
 
 
-def test_image_python_probed(tmp_path, monkeypatch):
-    """The image probe runs once; the recorded version answers afterwards."""
+def test_sync_in_image_no_lock(tmp_path, monkeypatch):
+    """A make/cargo repo (no uv.lock) never starts a container."""
+    snapshot = tmp_path / "snap"
+    snapshot.mkdir()
+    calls = []
+    monkeypatch.setattr(
+        "faberon.image.subprocess.run",
+        lambda args, **kwargs: calls.append(list(args)),
+    )
+    sync_in_image(snapshot, tmp_path / "repo", tmp_path / "img.sqsh", {})
+    assert calls == []
+
+
+def test_sync_in_image_failure(tmp_path, monkeypatch):
+    """A failed sync surfaces uv's error and still removes the container."""
+    snapshot = tmp_path / "snap"
+    snapshot.mkdir()
+    (snapshot / "uv.lock").write_text("version = 1\n")
     image = tmp_path / "img.sqsh"
     image.touch()
     calls = []
 
     def fake_run(args, **kwargs):
         calls.append(list(args))
-        return subprocess.CompletedProcess(args, 0, "3.12\n", "")
+        return subprocess.CompletedProcess(args, 1, "", "resolution failed")
 
     monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
-    assert _get_image_python_version(image, "/usr/bin/python3", {}) == "3.12"
-    assert _get_image_python_version(image, "/usr/bin/python3", {}) == "3.12"
-    assert len(calls) == 1
-    assert calls[0][:2] == ["enroot", "start"]
-    assert image.with_name("img.sqsh.python-version").read_text().strip() == "3.12"
-
-
-def test_image_python_version_missing(tmp_path, monkeypatch):
-    """An image without the configured interpreter fails with a clear error."""
-    image = tmp_path / "img.sqsh"
-    image.touch()
     monkeypatch.setattr(
-        "faberon.image.subprocess.run",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 1, "", "not found"),
+        "faberon.image._create_rootfs", lambda name, img, env: tmp_path / name
     )
-    with pytest.raises(RuntimeError, match="no usable interpreter"):
-        _get_image_python_version(image, "/usr/bin/python3", {})
-
-
-def test_check_job_interpreter(tmp_path, monkeypatch):
-    """Match passes silently; mismatch names both versions and the config key."""
-    image = tmp_path / "img.sqsh"
-    image.touch()
-    host = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
-        ],
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    monkeypatch.setattr("faberon.image._get_image_python_version", lambda *a: host)
-    check_job_interpreter(sys.executable, image, {})  # match: no error
-
-    monkeypatch.setattr("faberon.image._get_image_python_version", lambda *a: "3.9")
-    with pytest.raises(RuntimeError, match="job_python"):
-        check_job_interpreter(sys.executable, image, {})
+    with pytest.raises(RuntimeError, match="uv sync failed"):
+        sync_in_image(snapshot, tmp_path / "repo", image, {})
+    assert [a for a in calls if a[:2] == ["enroot", "remove"]]
 
 
 def test_as_uri():

@@ -124,6 +124,17 @@ export PATH="$HOME/.local/node/bin:$PATH"   # add to your shell profile
 
 A version manager such as `nvm` or `mise` works too.
 
+### B4. Check enroot (Slurm clusters only)
+
+Only needed to run campaigns on Slurm. The compute nodes use the site's pyxis/enroot plugin; that is the site's install. The login node needs enroot too: the enroot image builder and the dependency sync (for `uv.lock` repos) both run user-space containers there (`enroot create` plus `enroot start` on an extracted rootfs, which needs squashfs-tools but not squashfuse). Check:
+
+```bash
+enroot version            # 4.0.0 or newer for the digest-pinned image build
+command -v unsquashfs mksquashfs
+```
+
+Without docker or podman on the login node, enroot is also how `faberon image build` runs there.
+
 ## 4. Install the Faberon brain
 
 Both tracks converge here. Install the brain from PyPI:

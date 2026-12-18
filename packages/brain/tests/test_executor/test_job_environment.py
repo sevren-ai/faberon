@@ -49,6 +49,24 @@ def _run_in_job_env(
     scratch dir, rendered script. The snapshot stands in for the repo mount.
     """
     snapshot = export_snapshot(repo, _git(repo, "rev-parse", "HEAD"), key)
+    if (snapshot / "uv.lock").is_file():
+        # The production sync runs inside the job image (sync_in_image);
+        # the harness syncs on the host with the same flags.
+        subprocess.run(
+            [
+                "uv",
+                "sync",
+                "--locked",
+                "--no-build",
+                "--no-install-project",
+                "--link-mode=copy",
+                "--python",
+                "/usr/bin/python3",
+            ],
+            cwd=snapshot,
+            check=True,
+            capture_output=True,
+        )
     scratch = repo / ".faberon" / "scratch" / key
     scratch.mkdir(parents=True)
     script = _render_script(
