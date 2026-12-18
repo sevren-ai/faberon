@@ -1,25 +1,35 @@
 ## Faberon configuration
 
-Faberon keeps its settings in one config file, written by the setup wizard.
+Faberon keeps its settings in one config file, written by the setup wizard:
 
 ```bash
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It also writes a default command allowlist (see below).  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
+The wizard:
 
-Re-run `faberon init` after every upgrade to keep the configuration up-to-date. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
+- generates the API token
+- asks for the LLM model and the experiment repo root
+- asks for the account when on a Slurm cluster
+- writes a default command allowlist (see below)
+- creates the `faberon` database (requires a running Postgres)
+- writes `~/.config/faberon/config.toml` with mode `0600` (override the location with the `FABERON_CONFIG` env var)
 
-Note that the wizard does not prompt for every single setting, and sometimes records defaults. Edit the config file directly to change any value.
+**Re-run `faberon init` after every upgrade**: it creates the database when missing and migrates its schema to this Faberon version when needed, keeping the data.
+
+The wizard does not prompt for every default setting. Edit the config file directly to change any value.
 
 ### Settings
 
 | Key | Meaning |
 |---|---|
 | `model` | LLM for the proposer, for example `openrouter:<provider>/<model>`. |
-| `executor` | `slurm` or `local`. Default: `slurm` when `sbatch` is on `PATH`, else `local`. |
+| `executor` | `slurm` or `local`. Default: `slurm` when `sbatch` has the pyxis container plugin, else `local`. |
 | `slurm_account` | Slurm account to bill jobs to. Required with the Slurm executor. |
 | `slurm_gpus` | Max GPUs per job (default 1). Plans request GPUs per job via their `gpus` field; requests above this cap are rejected at campaign creation. Slurm executor only. |
+| `container_image` | The container image file every Slurm job runs in. Required with the Slurm executor; see below. |
+| `job_python` | Interpreter in the job image used for the dependency sync (default `/usr/bin/python3`). Must exist in the image; the venv is built by i and no login-node interpreter is involved. Set it when your image's Python lives elsewhere. |
+| `readonly_root` | Allowlist root for a plan's `readonly_mounts` (datasets, weights a job may read). Unset: plans may not name data mounts. Entries may not overlap the experiment repo. |
 | `host` | Address `faberon serve` binds to (default `127.0.0.1`). |
 | `port` | Port `faberon serve` binds to (default `8000`). |
 | `api_url` | Where clients reach the server. Default: derived from `host` and `port`, so it cannot drift from them. Only set it for remote access. |
@@ -30,7 +40,10 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 
 ### Command allowlist
 
-The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program. Anything not listed is rejected; changes take effect on the next campaign creation, no restart needed.
+The `[[command_allowlist]]` tables define what a plan's `command` may run.
+
+- One table per program. Anything not listed is rejected.
+- Changes take effect on the next campaign creation, no restart needed.
 
 ```toml
 [[command_allowlist]]
@@ -53,8 +66,34 @@ inner_command = true
 
 The checking rules behind these keys (what counts as a flag, a positional, or a script, and the make and uv edge cases) live in [command-allowlist.md](command-allowlist.md).
 
-When `faberon init` writes the default tables it also records `command_allowlist_stamp`, a hash of the shipped defaults. When a later Faberon ships different defaults, `faberon serve` refuses to start until you run `faberon init` once: init prints the differences between your tables and the new defaults, offers to replace them with the current defaults if they match a shipped default set untouched (y/N), and stamps them as reviewed either way. `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
+Drift handling for the default tables:
 
+- `command_allowlist_stamp`: a hash of the shipped defaults, recorded when init writes the tables.
+- When a later Faberon ships different defaults, `faberon serve` refuses to start until `faberon init` has reviewed the table once: init prints the differences, offers to replace the table if it matches a shipped default set untouched (y/N), and stamps it as reviewed either way.
+- `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
+
+### Container image
+
+```bash
+faberon image build
+```
+
+- Builds the job image from the reference [Containerfile.python](../packages/brain/src/faberon/containerfiles/Containerfile.python) (packaged with the brain) with docker, podman, or enroot; converts it for the cluster; writes `container_image` into the config.
+- `faberon init` offers to run it. Re-run it whenever the Containerfile changes.
+- One image per deployment: the union of the toolchains your campaigns use.
+- For CUDA, build the bigger variant: `faberon image build --containerfile Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB; check your driver against [the file's header](../packages/brain/src/faberon/containerfiles/Containerfile.python-cuda) first.
+- Custom toolchain: copy a packaged file, edit it, and build with `faberon image build --containerfile <path>`. Keep it to `FROM`/`RUN` when the login node must build it (with the enroot backend); anything else needs docker or podman.
+- No image builder on the machine: the command prints a build-elsewhere recipe (see [internals.md](internals.md)).
+
+What a job sees inside the container:
+
+- No network.
+- Not your provider keys: the config `[env]` credentials are scrubbed from the job environment.
+- A writable, disposable snapshot of the experiment's commit, never the live repo.
+- A committed `uv.lock` synced into the snapshot at submit (wheels only, no build code on the login node): every experiment runs exactly its locked packages. Change dependencies by committing a new lockfile.
+- Everything else belongs in the image (toolchain) or, for large slow-changing data, in the plan's `readonly_mounts` under a `readonly_root`.
+
+Full build routes, rebuild procedure, dependency sync details, and container troubleshooting: [internals.md](internals.md).
 
 ### Provider keys
 
@@ -65,7 +104,7 @@ An `[env]` table in the config file holds credentials for your LLM provider. `fa
 OPENROUTER_API_KEY = "<key>"
 ```
 
-or 
+or
 
 ```toml
 [env]
@@ -73,13 +112,8 @@ OPENAI_BASE_URL = "<url>"
 OPENAI_API_KEY = "<key>"
 ```
 
-If you're using a different provider, you can add the variables needed by hand.
-
-These env vars can be overridden with values from the environment, e.g.:
-
-```bash
-OPENROUTER_API_KEY=<other-key> faberon serve
-```
+- Other providers: add the variables by hand.
+- Values from the environment override the file: `OPENROUTER_API_KEY=<other-key> faberon serve`
 
 ## Optional deployment knobs
 

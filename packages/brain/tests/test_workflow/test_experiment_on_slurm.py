@@ -9,8 +9,12 @@ This verifies the real ``SlurmExecutor`` path: sbatch submission, sacct poll
 to completion, metric parse, judgment, and ledger recording.
 """
 
+import os
+import shutil
+import subprocess
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from dbos import DBOS, DBOSConfig
@@ -21,7 +25,23 @@ from faberon.ledger import Ledger
 from faberon.schema import Command, EventType
 from faberon.workflow import ExperimentSetup, Runtime
 
+from ..conftest import _git
+
 pytestmark = [pytest.mark.postgres, pytest.mark.slurm]
+
+
+def _init_repo(repo: Path) -> str:
+    """Commit the repo's current contents and return HEAD.
+
+    The executor snapshots the request's sha with git archive, so the test
+    repo must be a real git repo and the setup's sha must be real.
+    """
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "init")
+    return _git(repo, "rev-parse", "HEAD")
 
 
 @pytest.fixture
@@ -43,17 +63,175 @@ def dbos() -> Iterator[None]:
     DBOS.destroy()
 
 
-def test_experiment_on_slurm(dbos, tmp_path):
+@pytest.fixture(scope="module")
+def cuda_image() -> str:
+    """A CUDA-capable deployment image (nvcc present) on the shared fs."""
+    override = os.environ.get("FABERON_TEST_CUDA_IMAGE")
+    image = (
+        Path(override).expanduser()
+        if override
+        else Path(faberon_config.container_image()).expanduser()
+    )
+    if not image.is_file():
+        pytest.skip(
+            f"no CUDA image at {image}: build it with `faberon image build "
+            "--containerfile Containerfile.python-cuda`"
+        )
+    if not shutil.which("enroot"):
+        pytest.skip("no enroot on the login node")
+    name = f"cuda-probe-{uuid.uuid4().hex[:8]}"
+    env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "void"}
+    env["PATH"] = f"{Path.home()}/.local/bin:{env['PATH']}"
+    create = subprocess.run(
+        ["enroot", "create", "-n", name, str(image)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    if create.returncode != 0:
+        pytest.skip(f"cannot extract {image}: {create.stderr.strip()}")
+    try:
+        probe = subprocess.run(
+            ["enroot", "start", "--root", name, "nvcc", "--version"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    finally:
+        subprocess.run(["enroot", "remove", "-f", name], capture_output=True, env=env)
+    if probe.returncode != 0:
+        pytest.skip(
+            f"no nvcc in {image}: build the CUDA variant with `faberon image "
+            "build --containerfile Containerfile.python-cuda`"
+        )
+    return str(image)
+
+
+@pytest.mark.cuda
+def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
+    """A CUDA experiment runs on Slurm: nvcc compiles a kernel-launching .cu
+    inside the union image, the kernel runs against the mounted driver, and
+    the metric judges keep."""
+    (tmp_path / "t.cu").write_text(
+        "__global__ void k() {}\n"
+        "int main() { k<<<1,1>>>(); cudaDeviceSynchronize();"
+        " return (int)cudaGetLastError(); }\n"
+    )
+    sha = _init_repo(tmp_path)
+    # -arch=native: compile for the GPU on the node that runs the job (H100).
+    # The repo path mounts a snapshot of this commit, so {tmp_path}/t.cu
+    # resolves inside the container; the snapshot is the writable cwd, so
+    # -o t lands there and dies with the job.
+    command = Command(
+        program="sh",
+        args=[
+            "-c",
+            f'nvcc -arch=native {tmp_path}/t.cu -o t && ./t && echo "val_bpb: 1.0"',
+        ],
+    )
+    submission_key = f"cuda-{uuid.uuid4().hex}"
+    account = faberon_config.slurm_account()
+    assert account is not None
+    executor = SlurmExecutor(
+        account=account,
+        container_image=cuda_image,
+        max_walltime=10,
+    )
+    ledger = Ledger(faberon_config.database_url())
+    runtime = Runtime(executor, ledger, config_name=f"cuda-{uuid.uuid4().hex}")
+    DBOS.register_instance(runtime)
+    DBOS.launch()
+
+    campaign_id = uuid.uuid4()
+    judgment = runtime.run_experiment(
+        ExperimentSetup(
+            campaign_id=campaign_id,
+            command=command,
+            submission_key=submission_key,
+            metric="val_bpb",
+            repo_path=str(tmp_path),
+            baseline=1.23,
+            poll_interval_seconds=5.0,
+            walltime=10,
+            index=1,
+            sha=sha,
+            gpus=1,
+        )
+    )
+    assert judgment.judgment == "keep"
+
+    events = list(ledger.tail(campaign_id))
+    ledger.close()
+    types = [e.type for e in events]
+    assert types == [
+        EventType.EXPERIMENT_SUBMITTED,
+        EventType.EXPERIMENT_COMPLETED,
+        EventType.EXPERIMENT_JUDGED,
+    ]
+
+
+def test_uv_run_slurm(dbos, tmp_path, container_image):
+    """The exact plan command for a uv project: `uv run --frozen train.py`.
+
+    Submit syncs the locked dependency into the snapshot; the job imports it
+    with no network and no home mounted, from the snapshot as its working
+    directory.
+    """
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "exp"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
+        'dependencies = ["packaging>=23"]\n'
+    )
+    (tmp_path / "train.py").write_text(
+        "from packaging.version import Version\n"
+        'assert Version("1.10") > Version("1.9"), "dependency not importable"\n'
+        'print("val_bpb: 1.10")\n'
+    )
+    subprocess.run(["uv", "lock"], cwd=tmp_path, check=True, capture_output=True)
+    sha = _init_repo(tmp_path)
+    command = Command(program="uv", args=["run", "--frozen", "train.py"])
+    submission_key = f"uv-{uuid.uuid4().hex}"
+    account = faberon_config.slurm_account()
+    assert account is not None
+    executor = SlurmExecutor(
+        account=account,
+        container_image=container_image,
+        max_walltime=10,
+    )
+    ledger = Ledger(faberon_config.database_url())
+    runtime = Runtime(executor, ledger, config_name=f"uv-{uuid.uuid4().hex}")
+    DBOS.register_instance(runtime)
+    DBOS.launch()
+
+    judgment = runtime.run_experiment(
+        ExperimentSetup(
+            campaign_id=uuid.uuid4(),
+            command=command,
+            submission_key=submission_key,
+            metric="val_bpb",
+            repo_path=str(tmp_path),
+            baseline=1.23,
+            poll_interval_seconds=5.0,
+            walltime=10,
+            index=1,
+            sha=sha,
+        )
+    )
+    assert judgment.judgment == "keep"
+
+
+def test_experiment_on_slurm(dbos, tmp_path, container_image):
     """One experiment runs on Slurm end to end: submit, poll, parse, judge, record."""
     # The job prints the metric to stdout, which lands in the job log at
     # {repo}/.faberon/{submission_key}.out; the workflow parses it from there.
     (tmp_path / "train.py").write_text("print('val_bpb: 1.10')\n")
+    sha = _init_repo(tmp_path)
     command = Command(program="python3", args=["train.py"])
     submission_key = f"slurm-{uuid.uuid4().hex}"
     account = faberon_config.slurm_account()
     assert account is not None
     executor = SlurmExecutor(
         account=account,
+        container_image=container_image,
         max_walltime=10,
     )
     ledger = Ledger(faberon_config.database_url())
@@ -73,7 +251,7 @@ def test_experiment_on_slurm(dbos, tmp_path):
             poll_interval_seconds=5.0,
             walltime=10,
             index=1,
-            sha="0" * 40,
+            sha=sha,
         )
     )
     assert judgment.judgment == "keep"

@@ -8,6 +8,7 @@ from faberon.schema import (
     MIN_PROSE_LENGTH,
     Command,
     ResearchPlan,
+    resolve_readonly_mounts,
     resolve_target_in_repo,
 )
 from faberon.schema.plan import ProgramPolicy, check_command
@@ -504,7 +505,85 @@ def test_resolve_target_in_repo_rejects_traversal(tmp_path):
         resolve_target_in_repo(str(tmp_path), "../outside.py")
 
 
+def test_resolve_readonly_mounts_empty():
+    """No mounts is always valid, with or without a configured root."""
+    assert resolve_readonly_mounts(None, []) == []
+    assert resolve_readonly_mounts("/data", []) == []
+
+
+def test_resolve_no_readonly_root(tmp_path):
+    """Without a configured root, any mount is rejected."""
+    with pytest.raises(ValueError, match="no Faberon readonly_root"):
+        resolve_readonly_mounts(None, [str(tmp_path)])
+
+
+def test_resolve_readonly_mounts(tmp_path):
+    """A directory under the root resolves, including through inner dotdot."""
+    data = tmp_path / "data" / "imagenet"
+    data.mkdir(parents=True)
+    assert resolve_readonly_mounts(
+        str(tmp_path / "data"), [str(data / ".." / "imagenet")]
+    ) == [str(data)]
+
+
+def test_resolve_readonly_mounts_relative(tmp_path):
+    """Mounts must be absolute paths."""
+    with pytest.raises(ValueError, match="must be absolute"):
+        resolve_readonly_mounts(str(tmp_path), ["data/imagenet"])
+
+
+def test_resolve_readonly_mounts_escape(tmp_path):
+    """A mount outside the root is rejected, including via symlink."""
+    root = tmp_path / "data"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ValueError, match="escapes readonly_root"):
+        resolve_readonly_mounts(str(root), [str(outside)])
+    link = root / "link"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="escapes readonly_root"):
+        resolve_readonly_mounts(str(root), [str(link)])
+
+
+def test_resolve_readonly_mounts_directory(tmp_path):
+    """A mount must exist as a directory at creation time."""
+    with pytest.raises(ValueError, match="not a directory"):
+        resolve_readonly_mounts(str(tmp_path), [str(tmp_path / "missing")])
+
+
+def test_resolve_readonly_mounts_syntax_chars(tmp_path):
+    """Paths with ',' or ':' cannot be rendered into --container-mounts."""
+    root = tmp_path / "data"
+    (root / "with,comma").mkdir(parents=True)
+    (root / "with:colon").mkdir()
+    for entry in (root / "with,comma", root / "with:colon"):
+        with pytest.raises(ValueError, match="cannot represent"):
+            resolve_readonly_mounts(str(root), [str(entry)])
+
+
 def test_resolve_target_in_repo_allows_inner_dotdot(tmp_path):
     """``..`` that stays inside the repo is fine."""
     resolved = resolve_target_in_repo(str(tmp_path), "sub/../train.py")
     assert resolved == (tmp_path / "train.py").resolve()
+
+
+def test_resolve_target_in_repo_rejects_dot_git(tmp_path):
+    """The proposer's host-side write must never reach into .git."""
+    with pytest.raises(ValueError, match="must not be inside .git"):
+        resolve_target_in_repo(str(tmp_path), ".git/config")
+    with pytest.raises(ValueError, match="must not be inside .git"):
+        resolve_target_in_repo(str(tmp_path), "sub/../.git/hooks/pre-commit")
+
+
+def test_command_script_in_dot_git_rejected(tmp_path):
+    """A script under .git is rejected even when the file exists."""
+    hooks = tmp_path / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-commit").write_text("#!/bin/sh\n")
+    with pytest.raises(ValueError, match="must not run a script inside .git"):
+        check_command(
+            str(tmp_path),
+            Command(program="bash", args=[".git/hooks/pre-commit"]),
+            _POLICIES,
+        )

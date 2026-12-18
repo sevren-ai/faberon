@@ -1,14 +1,33 @@
 """Slurm executor: real sbatch/sacct/scancel adapter."""
 
+import dataclasses
 import logging
+import os
 import shlex
+import shutil
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 
-from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult
+from .. import config
+from .. import image as image_mod
+from .protocol import (
+    JobInfo,
+    JobState,
+    SubmitRequest,
+    SubmitResult,
+    _sanitize_job_id,
+)
+from .snapshot import export_snapshot, remove_snapshot
 
 # Prefix keeps Faberon job names apart from unrelated jobs on a shared cluster
 JOB_NAME_PREFIX = "faberon:"
+
+
+def _get_scratch(repo: Path, submission_key: str) -> Path:
+    """The job's writable scratch dir: outputs and the uv cache."""
+    return repo / ".faberon" / "scratch" / _sanitize_job_id(submission_key)
+
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +51,62 @@ _FAILED_STATES = {
 }
 
 
-def _render_script(command: Sequence[str]) -> str:
+@dataclasses.dataclass(frozen=True)
+class ContainerSpec:
+    """What a job needs to run in a container: the image plus the bind mounts.
+
+    ``repo`` is the repo's real path and the mount destination; ``repo_source``
+    is the disposable snapshot of the pinned commit actually mounted there.
+    The live repo and its ``.git`` never enter the container.
+    """
+
+    image: str
+    repo: str
+    repo_source: str
+    scratch: str
+    readonly_mounts: tuple[str, ...] = ()
+
+
+def _render_script(
+    command: Sequence[str],
+    *,
+    drop_network: bool = False,
+    uv_cache_dir: str | None = None,
+) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
+    if uv_cache_dir is not None:
+        script += f"export UV_CACHE_DIR={shlex.quote(uv_cache_dir)}\n"
     quoted = " ".join(shlex.quote(a) for a in command)
-    script += "exec " + quoted + "\n"
+    if drop_network:
+        # Drop the job into an empty network namespace before its command runs.
+        script += "exec unshare -n " + quoted + "\n"
+    else:
+        script += "exec " + quoted + "\n"
     return script
+
+
+def _render_container_args(spec: ContainerSpec, *, gpus: int) -> list[str]:
+    """The pyxis flags that confine one job."""
+    mounts = [f"{spec.repo_source}:{spec.repo}"]
+    mounts += [f"{path}:{path}:ro" for path in spec.readonly_mounts]
+    # Scratch comes last, so it shadows its own subdirectory of the repo.
+    mounts.append(f"{spec.scratch}:{spec.scratch}")
+    args = [
+        f"--container-image={spec.image}",
+        "--no-container-mount-home",
+        f"--container-mounts={','.join(mounts)}",
+        # Root in the container's user namespace: needed for unshare -n.
+        "--container-remap-root",
+    ]
+    if gpus > 0:
+        # enroot's NVIDIA hook reads NVIDIA_VISIBLE_DEVICES from the container
+        # environment; --container-env preserves it from the job environment,
+        # where submit() sets it. The --export=ALL,var=val form gets batch
+        # jobs killed on the reference cluster, so it is not used.
+        args.append("--container-env=NVIDIA_VISIBLE_DEVICES")
+    return args
 
 
 def _render_sbatch(
@@ -50,6 +118,7 @@ def _render_sbatch(
     output: str | None = None,
     gpus: int = 1,
     time_limit: int,
+    container: ContainerSpec | None = None,
 ) -> list[str]:
     args = [
         "sbatch",
@@ -62,7 +131,14 @@ def _render_sbatch(
     ]
     if output is not None:
         args.append(f"--output={output}")
-    args += ["--wrap", _render_script(command)]
+    drop_network = container is not None
+    if drop_network:
+        args += _render_container_args(container, gpus=gpus)
+    uv_cache_dir = f"{container.scratch}/.uv-cache" if container is not None else None
+    script = _render_script(
+        command, drop_network=drop_network, uv_cache_dir=uv_cache_dir
+    )
+    args += ["--wrap", script]
     return args
 
 
@@ -103,6 +179,14 @@ def _map_state(
     raise ValueError(f"unrecognized Slurm state: {slurm_state!r}")
 
 
+def pyxis_available() -> bool:
+    """True when sbatch exposes the pyxis plugin's --container-image option."""
+    if shutil.which("sbatch") is None:
+        return False
+    result = subprocess.run(["sbatch", "--help"], capture_output=True, text=True)
+    return "--container-image" in result.stdout
+
+
 class SlurmExecutor:
     """Executor backed by a local Slurm install.
 
@@ -114,10 +198,16 @@ class SlurmExecutor:
         self,
         account: str,
         *,
+        container_image: str,
         max_gpus: int | None = None,
         max_walltime: int | None = None,
     ) -> None:
+        # jobs always run in the container.
+        image = Path(container_image).expanduser()
+        if not image.is_file():
+            raise ValueError(f"container_image {image} does not exist or is not a file")
         self._account = account
+        self._container_image = str(image)
         self._max_gpus = max_gpus
         self._max_walltime = max_walltime
 
@@ -134,7 +224,7 @@ class SlurmExecutor:
             )
         return min(request.walltime, self._max_walltime)
 
-    def _effective_gpus(self, request: SubmitRequest) -> int:
+    def _get_effective_gpus(self, request: SubmitRequest) -> int:
         """Clamp the request's GPU count to the deployment-side cap, if set."""
         if self._max_gpus is None:
             return request.gpus
@@ -149,11 +239,42 @@ class SlurmExecutor:
 
     def submit(self, request: SubmitRequest) -> SubmitResult:
         job_name = JOB_NAME_PREFIX + request.submission_key
-        gpus = self._effective_gpus(request)
+        gpus = self._get_effective_gpus(request)
         walltime = self._get_effective_walltime(request)
         existing = self._find_job_by_name(job_name)
         if existing is not None:
             return SubmitResult(job_id=existing, gpus=gpus, walltime=walltime)
+        scratch = _get_scratch(Path(request.cwd), request.submission_key)
+        # Scratch holds the job's outputs and its uv cache; private to the
+        # submitting user.
+        scratch.mkdir(parents=True, exist_ok=True)
+        os.chmod(scratch, 0o700)
+        # The job sees a disposable snapshot of its commit, never the live repo.
+        snapshot = export_snapshot(
+            Path(request.cwd), request.sha, request.submission_key
+        )
+        # A uv.lock repo gets its environment synced inside the job image
+        image_mod.sync_in_image(
+            snapshot, Path(request.cwd), Path(self._container_image), dict(os.environ)
+        )
+        container = ContainerSpec(
+            image=self._container_image,
+            repo=request.cwd,
+            repo_source=str(snapshot),
+            scratch=str(scratch),
+            readonly_mounts=tuple(request.readonly_mounts),
+        )
+        # Scrub the provider keys in [env]
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in config.env_table()
+        }
+        if gpus > 0:
+            # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
+            # submission environment, so the value must be present there.
+            env["NVIDIA_VISIBLE_DEVICES"] = "all"
+        # The working directory is the snapshot
         result = subprocess.run(
             _render_sbatch(
                 job_name,
@@ -163,9 +284,11 @@ class SlurmExecutor:
                 output=request.output_path,
                 gpus=gpus,
                 time_limit=walltime,
+                container=container,
             ),
             capture_output=True,
             text=True,
+            env=env,
         )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "sbatch failed")
@@ -179,6 +302,14 @@ class SlurmExecutor:
         if live is not None:
             return live
         return self._get_sacct_state(job_id)
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """Remove the job's snapshot and uv cache. Scratch outputs and the log stay."""
+        remove_snapshot(Path(cwd), submission_key)
+        shutil.rmtree(
+            _get_scratch(Path(cwd), submission_key) / ".uv-cache",
+            ignore_errors=True,
+        )
 
     def cancel(self, job_id: str) -> None:
         result = subprocess.run(["scancel", job_id], capture_output=True, text=True)
