@@ -128,6 +128,7 @@ def test_export_syncs_uv(tmp_path, monkeypatch):
     assert "sync" in sync
     assert "--locked" in sync
     assert "--no-build" in sync
+    assert "--link-mode=copy" in sync
     assert "/usr/bin/python3" in sync
 
 
