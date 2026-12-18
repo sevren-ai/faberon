@@ -74,7 +74,7 @@ def _builder() -> tuple[list[str], str, dict[str, str]] | None:
     return None
 
 
-def _no_builder_message(output: Path) -> str:
+def _render_no_builder_message(output: Path) -> str:
     hints = []
     if shutil.which("dockerd-rootless.sh"):
         hints.append(
@@ -240,7 +240,7 @@ def build_image(containerfile: Path, output: Path) -> None:
         )
     found = _builder()
     if found is None:
-        raise ImageBuildError(_no_builder_message(output))
+        raise ImageBuildError(_render_no_builder_message(output))
     builder, scheme, extra = found
     env = dict(os.environ)
     env.update(extra)

@@ -15,8 +15,8 @@ from faberon.image import (
     _as_uri,
     _builder,
     _enroot_build,
-    _no_builder_message,
     _parse_containerfile,
+    _render_no_builder_message,
     build_image,
     default_containerfile,
     resolve_containerfile,
@@ -277,7 +277,7 @@ def test_build_image_uses_enroot_when_no_docker(
 def test_no_builder_message_hints(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """The manual recipe names the enroot route when enroot is absent."""
     monkeypatch.setattr("shutil.which", lambda cmd: None)
-    message = _no_builder_message(tmp_path / "out.sqsh")
+    message = _render_no_builder_message(tmp_path / "out.sqsh")
     assert "install enroot" in message
     assert "docker-archive://" in message
 
@@ -287,5 +287,5 @@ def test_no_builder_message_hints(monkeypatch: pytest.MonkeyPatch, tmp_path):
             "/usr/bin/dockerd-rootless.sh" if cmd == "dockerd-rootless.sh" else None
         ),
     )
-    message = _no_builder_message(tmp_path / "out.sqsh")
+    message = _render_no_builder_message(tmp_path / "out.sqsh")
     assert "dockerd-rootless.sh" in message
