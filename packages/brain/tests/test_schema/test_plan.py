@@ -552,6 +552,16 @@ def test_resolve_readonly_mounts_directory(tmp_path):
         resolve_readonly_mounts(str(tmp_path), [str(tmp_path / "missing")])
 
 
+def test_resolve_readonly_mounts_syntax_chars(tmp_path):
+    """Paths with ',' or ':' cannot be rendered into --container-mounts."""
+    root = tmp_path / "data"
+    (root / "with,comma").mkdir(parents=True)
+    (root / "with:colon").mkdir()
+    for entry in (root / "with,comma", root / "with:colon"):
+        with pytest.raises(ValueError, match="cannot represent"):
+            resolve_readonly_mounts(str(root), [str(entry)])
+
+
 def test_resolve_target_in_repo_allows_inner_dotdot(tmp_path):
     """``..`` that stays inside the repo is fine."""
     resolved = resolve_target_in_repo(str(tmp_path), "sub/../train.py")

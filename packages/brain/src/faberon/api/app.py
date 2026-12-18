@@ -146,6 +146,14 @@ def _launch_campaign(
     # Campaign repos must live under the operator-configured root.
     root = Path(config.exp_root()).expanduser().resolve()
     repo = Path(repo_path).expanduser().resolve()
+    if "," in str(repo) or ":" in str(repo):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"repo_path {repo} contains ',' or ':', which the container "
+                "mount syntax cannot represent"
+            ),
+        )
     if not repo.is_relative_to(root):
         raise HTTPException(
             status_code=422,

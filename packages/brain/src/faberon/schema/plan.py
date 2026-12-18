@@ -277,6 +277,11 @@ def resolve_readonly_mounts(root: str | None, mounts: list[str]) -> list[str]:
         path = path.resolve()
         if not path.is_relative_to(resolved_root):
             raise ValueError(f"readonly_mounts entry {mount!r} escapes readonly_root")
+        if "," in str(path) or ":" in str(path):
+            raise ValueError(
+                f"readonly_mounts entry {mount!r} contains ',' or ':', "
+                "which the container mount syntax cannot represent"
+            )
         if not path.is_dir():
             raise ValueError(f"readonly_mounts entry {mount!r} is not a directory")
         resolved.append(str(path))

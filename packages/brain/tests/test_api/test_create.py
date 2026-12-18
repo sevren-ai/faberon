@@ -93,6 +93,17 @@ def test_readonly_mount_overlapping_repo(api: ApiFixture, monkeypatch):
         assert "must not overlap the experiment repo" in response.json()["detail"]
 
 
+def test_repo_path_syntax_chars(api: ApiFixture, tmp_path):
+    """A repo whose path contains ',' cannot be mounted into the container."""
+    (tmp_path / "with,comma").mkdir()
+    repo = make_repo(tmp_path / "with,comma")
+    response = api.client.post(
+        "/v0/campaigns", json=_create_body(str(uuid.uuid4()), str(repo))
+    )
+    assert response.status_code == 422
+    assert "cannot represent" in response.json()["detail"]
+
+
 def test_dot_git_target(api: ApiFixture):
     """A target inside .git is rejected before any host-side write happens."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
