@@ -194,7 +194,7 @@ def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
     )
     request = SubmitRequest.model_validate(
         {
-            "command": f"sh -c {shlex.quote(inner)}",
+            "argv": ["sh", "-c", inner],
             "submission_key": key,
             "walltime": 10,
             "output_path": str(tmp_path / f"{key}-%j.out"),
