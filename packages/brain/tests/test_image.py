@@ -32,7 +32,7 @@ _REFERENCE = (
     "        python3-venv \\\n"
     "    && rm -rf /var/lib/apt/lists/*\n"
     "\n"
-    "RUN curl -LsSf https://astral.sh/uv/install.sh | sh \\\n"
+    "RUN curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh \\\n"
     "    && cp /root/.local/bin/uv /usr/local/bin/uv\n"
 )
 
@@ -50,7 +50,7 @@ def test_parse_reference_containerfile(tmp_path):
     assert runs == [
         "apt-get update && apt-get install -y --no-install-recommends "
         "ca-certificates curl python3 python3-venv && rm -rf /var/lib/apt/lists/*",
-        "curl -LsSf https://astral.sh/uv/install.sh | sh "
+        "curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh "
         "&& cp /root/.local/bin/uv /usr/local/bin/uv",
     ]
 
@@ -169,7 +169,7 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     starts = [a for a in recorder.argv if a[1] == "start"]
     assert all("--root" in a and "-w" in a for a in starts)
     assert "apt-get update" in starts[0][-1]
-    assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in starts[1][-1]
+    assert "curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh" in starts[1][-1]
     assert "cp /root/.local/bin/uv /usr/local/bin/uv" in starts[1][-1]
 
     # CUDA base images fire the NVIDIA hook via their baked env; the build

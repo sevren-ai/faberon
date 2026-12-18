@@ -22,5 +22,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # uv, the default runner for experiment commands. The installer picks the
 # libc-correct binary; copy it onto the default PATH.
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+RUN curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh \
     && cp /root/.local/bin/uv /usr/local/bin/uv
