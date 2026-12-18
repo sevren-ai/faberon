@@ -79,15 +79,17 @@ def _rewrite_shebangs(venv: Path, job_venv: Path) -> None:
     bindir = venv / "bin"
     if not bindir.is_dir():
         return
-    old = str(venv)
+    old = str(venv).encode()
+    new = str(job_venv).encode()
     for script in bindir.iterdir():
         if script.is_symlink() or not script.is_file():
             continue
-        lines = script.read_text().splitlines(keepends=True)
-        if not lines or not lines[0].startswith("#!") or old not in lines[0]:
+        with script.open("rb") as f:
+            first = f.readline()
+        if not first.startswith(b"#!") or old not in first:
             continue
-        lines[0] = lines[0].replace(old, str(job_venv))
-        script.write_text("".join(lines))
+        rest = script.read_bytes()[len(first) :]
+        script.write_bytes(first.replace(old, new) + rest)
 
 
 def _get_snapshot_path(repo: Path, submission_key: str) -> Path:

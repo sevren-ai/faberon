@@ -12,6 +12,7 @@ import pytest
 
 from faberon.executor.snapshot import (
     _get_snapshot_path,
+    _rewrite_shebangs,
     export_snapshot,
     remove_snapshot,
 )
@@ -69,6 +70,22 @@ def test_remove_snapshot(tmp_path):
     remove_snapshot(repo, "k")
     assert not snap.exists()
     remove_snapshot(repo, "k")  # already gone: no error
+
+
+def test_binary_executables(tmp_path):
+    """Compiled executables in bin/ (cmake, ninja wheels) are left alone."""
+    bindir = tmp_path / ".venv" / "bin"
+    bindir.mkdir(parents=True)
+    script = bindir / "tool"
+    script.write_text(f"#!{tmp_path}/.venv/bin/python3\nprint('hi')\n")
+    binary = bindir / "ninja"
+    payload = b"\x7fELF\x02\x01\x01\x00" + bytes(range(256)) * 4
+    binary.write_bytes(payload)
+
+    _rewrite_shebangs(tmp_path / ".venv", Path("/repo/.venv"))
+
+    assert script.read_text().startswith("#!/repo/.venv/bin/python3\n")
+    assert binary.read_bytes() == payload
 
 
 _PYPROJECT = '[project]\nname = "t"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
