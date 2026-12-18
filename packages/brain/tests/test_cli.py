@@ -367,7 +367,7 @@ def test_image_build_no_builder(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file = tmp_path / "config.toml"
     config_file.write_text("")
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
-    monkeypatch.setattr(image_mod, "_builder", lambda: None)
+    monkeypatch.setattr(image_mod, "_get_builder", lambda: None)
     monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "o.sqsh"))
     containerfile = tmp_path / "Containerfile"
     containerfile.write_text("FROM ubuntu:24.04\n")
@@ -427,7 +427,7 @@ def test_image_build_packaged_name(tmp_path, monkeypatch: pytest.MonkeyPatch):
     )
     assert result.exit_code == 0
     assert seen == [
-        image_mod.default_containerfile().parent / "Containerfile.python-cuda"
+        image_mod._get_default_containerfile().parent / "Containerfile.python-cuda"
     ]
 
 

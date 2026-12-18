@@ -26,26 +26,26 @@ class ImageBuildError(RuntimeError):
     """The build could not run here; the message carries the manual route."""
 
 
-def _packaged_containerfiles() -> Path:
+def _get_packaged_containerfiles() -> Path:
     """The Containerfiles shipped inside the installed package."""
     return Path(__file__).resolve().parent / "containerfiles"
 
 
-def default_containerfile() -> Path:
+def _get_default_containerfile() -> Path:
     """The lighter reference Containerfile."""
-    return _packaged_containerfiles() / "Containerfile.python"
+    return _get_packaged_containerfiles() / "Containerfile.python"
 
 
 def resolve_containerfile(value: str | Path) -> Path:
     """Resolve a --containerfile value: a bare name names a packaged file."""
     path = Path(value)
-    packaged = _packaged_containerfiles() / path.name
+    packaged = _get_packaged_containerfiles() / path.name
     if path.parent == Path(".") and packaged.is_file():
         return packaged
     return path
 
 
-def _builder() -> tuple[list[str], str, dict[str, str]] | None:
+def _get_builder() -> tuple[list[str], str, dict[str, str]] | None:
     """An available builder: its argv, enroot import scheme, and extra env."""
     docker = shutil.which("docker")
     if docker is not None:
@@ -92,8 +92,8 @@ def _render_no_builder_message(output: Path) -> str:
         f"{hint}"
         "build on a machine that has one, copy the archive over, and import it:\n"
         "  there: podman build -t faberon-image:local \\\n"
-        f"           -f {default_containerfile()} "
-        f"{default_containerfile().parent} && \\\n"
+        f"           -f {_get_default_containerfile()} "
+        f"{_get_default_containerfile().parent} && \\\n"
         "         podman save -o faberon-image.tar faberon-image:local\n"
         f"  here:  enroot import -o {output} docker-archive://faberon-image.tar"
     )
@@ -151,7 +151,7 @@ def _as_uri(ref: str) -> str:
     return ref if "://" in ref else f"docker://{ref}"
 
 
-def _enroot_data_path() -> Path:
+def _get_enroot_data_path() -> Path:
     """Where enroot create extracts containers (ENROOT_DATA_PATH or default)."""
     return Path(
         os.environ.get("ENROOT_DATA_PATH", Path.home() / ".local" / "share" / "enroot")
@@ -180,7 +180,7 @@ def _import_sqsh(uri: str, out: Path, env: dict[str, str]) -> None:
 def _create_rootfs(name: str, sqsh: Path, env: dict[str, str]) -> Path:
     """enroot create plus an extraction check; returns the rootfs directory."""
     _enroot(["create", "-n", name, str(sqsh)], env)
-    rootfs = _enroot_data_path() / name
+    rootfs = _get_enroot_data_path() / name
     if not rootfs.is_dir():
         raise ImageBuildError(
             f"enroot create extracted nothing for {name} from {sqsh} "
@@ -238,7 +238,7 @@ def build_image(containerfile: Path, output: Path) -> None:
         raise ImageBuildError(
             f"no {containerfile}: run from the repo checkout, or pass --containerfile"
         )
-    found = _builder()
+    found = _get_builder()
     if found is None:
         raise ImageBuildError(_render_no_builder_message(output))
     builder, scheme, extra = found

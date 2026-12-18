@@ -51,7 +51,7 @@ def _sync_dependencies(snapshot: Path) -> None:
         raise RuntimeError(f"uv sync failed: {detail}")
 
 
-def snapshot_path(repo: Path, submission_key: str) -> Path:
+def _get_snapshot_path(repo: Path, submission_key: str) -> Path:
     """The job's snapshot directory, on the same filesystem as the repo."""
     return repo / ".faberon" / "snapshots" / _sanitize_job_id(submission_key)
 
@@ -63,7 +63,7 @@ def export_snapshot(repo: Path, sha: str, submission_key: str) -> Path:
     leaves a partial snapshot at the final path. An existing final dir is
     complete by construction and is reused: same key, same sha.
     """
-    final = snapshot_path(repo, submission_key)
+    final = _get_snapshot_path(repo, submission_key)
     if final.is_dir():
         return final
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -92,4 +92,4 @@ def export_snapshot(repo: Path, sha: str, submission_key: str) -> Path:
 
 def remove_snapshot(repo: Path, submission_key: str) -> None:
     """Drop the job's snapshot; the commit can re-create it at any time."""
-    shutil.rmtree(snapshot_path(repo, submission_key), ignore_errors=True)
+    shutil.rmtree(_get_snapshot_path(repo, submission_key), ignore_errors=True)

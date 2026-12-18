@@ -46,7 +46,7 @@ _PROMPTED_SETTINGS = [
 ]
 
 
-def _required_settings(executor_name: str | None) -> list[str]:
+def _get_required_settings(executor_name: str | None) -> list[str]:
     """Every key that should be in the config."""
     required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
     if executor_name == "slurm":
@@ -166,7 +166,7 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
-    required = _required_settings(name)
+    required = _get_required_settings(name)
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
@@ -615,7 +615,7 @@ def init(
     values["experiment_root"] = str(root)
 
     # The wizard must have set everything serve requires
-    missing = [key for key in _required_settings(executor) if not values.get(key)]
+    missing = [key for key in _get_required_settings(executor) if not values.get(key)]
     if missing:
         echo(f"internal error: init did not set {', '.join(missing)}", err=True)
         raise typer.Exit(code=2)
@@ -654,7 +654,9 @@ def init(
             )
             if typer.confirm("Build the lighter Python image now?", default=True):
                 try:
-                    image_mod.build_image(image_mod.default_containerfile(), image_path)
+                    image_mod.build_image(
+                        image_mod._get_default_containerfile(), image_path
+                    )
                 except image_mod.ImageBuildError as exc:
                     echo(str(exc), err=True)
                 else:
@@ -775,7 +777,7 @@ def list_campaigns(
         for info in infos:
             campaign = info["campaign"]
             created = datetime.fromisoformat(campaign["created_at"])
-            exps, gpu_h, best = _progress_columns(info)
+            exps, gpu_h, best = _get_progress_columns(info)
             line = (
                 f"{campaign['campaign_id']}  "
                 f"{created.strftime('%Y-%m-%d %H:%M')}  "
@@ -789,7 +791,7 @@ def list_campaigns(
             echo(line)
 
 
-def _progress_columns(info: dict) -> tuple[str, str, str]:
+def _get_progress_columns(info: dict) -> tuple[str, str, str]:
     """The EXPS, GPU-H, and BEST list columns for one campaign."""
     progress = info["progress"]
     plan = info["campaign"]["plan"]
@@ -842,7 +844,7 @@ def show_campaign(
 
 
 @app.command("events")
-def campaign_events(
+def show_events(
     campaign_id: UUID,
     follow: bool = Option(False, "--follow", "-f", help="Stream new events live."),
     after: int = Option(
@@ -946,7 +948,7 @@ def chat(ctx: typer.Context) -> None:
 @image_app.command("build")
 def image_build(
     containerfile: Path = Option(
-        image_mod.default_containerfile(),
+        image_mod._get_default_containerfile(),
         "--containerfile",
         help="The image definition to build (default: the lighter Python image).",
     ),

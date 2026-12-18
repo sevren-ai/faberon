@@ -216,7 +216,7 @@ class SlurmExecutor:
             )
         return min(request.walltime, self._max_walltime)
 
-    def _effective_gpus(self, request: SubmitRequest) -> int:
+    def _get_effective_gpus(self, request: SubmitRequest) -> int:
         """Clamp the request's GPU count to the deployment-side cap, if set."""
         if self._max_gpus is None:
             return request.gpus
@@ -231,7 +231,7 @@ class SlurmExecutor:
 
     def submit(self, request: SubmitRequest) -> SubmitResult:
         job_name = JOB_NAME_PREFIX + request.submission_key
-        gpus = self._effective_gpus(request)
+        gpus = self._get_effective_gpus(request)
         walltime = self._get_effective_walltime(request)
         existing = self._find_job_by_name(job_name)
         if existing is not None:

@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 
 from faberon.executor.snapshot import (
+    _get_snapshot_path,
     export_snapshot,
     remove_snapshot,
-    snapshot_path,
 )
 
 from ..conftest import _git, make_repo
@@ -29,7 +29,7 @@ def test_export_extracts_the_committed_tree(tmp_path):
     (repo / "untracked.txt").write_text("not committed\n")
     snap = export_snapshot(repo, _head(repo), "camp:1")
 
-    assert snap == snapshot_path(repo, "camp:1")
+    assert snap == _get_snapshot_path(repo, "camp:1")
     assert (snap / "train.py").read_text() == "baseline\n"
     assert not (snap / ".git").exists()
     # Untracked files do not reach the job.
@@ -56,7 +56,7 @@ def test_export_failure_leaves_nothing_behind(tmp_path):
     with pytest.raises(RuntimeError, match="git archive failed"):
         export_snapshot(repo, "0" * 40, "k")
 
-    final = snapshot_path(repo, "k")
+    final = _get_snapshot_path(repo, "k")
     assert not final.exists()
     assert list(final.parent.iterdir()) == []
 
@@ -139,7 +139,7 @@ def test_export_sync_failure(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="uv sync failed"):
         export_snapshot(repo, sha, "k")
-    final = snapshot_path(repo, "k")
+    final = _get_snapshot_path(repo, "k")
     assert not final.exists()
     assert list(final.parent.iterdir()) == []
 

@@ -223,7 +223,7 @@ def test_effective_gpus(gpus, max_gpus, expected, image):
         cwd="/r",
         sha="0" * 40,
     )
-    assert executor._effective_gpus(request) == expected
+    assert executor._get_effective_gpus(request) == expected
 
 
 def test_gpu_clamp_warning(caplog, image):
@@ -238,7 +238,7 @@ def test_gpu_clamp_warning(caplog, image):
         sha="0" * 40,
     )
     with caplog.at_level(logging.WARNING, logger="faberon.executor.slurm"):
-        assert executor._effective_gpus(request) == 4
+        assert executor._get_effective_gpus(request) == 4
     assert "requested 8 GPUs, clamped to the deployment cap of 4" in caplog.text
 
 

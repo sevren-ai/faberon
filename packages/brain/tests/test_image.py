@@ -13,12 +13,12 @@ import pytest
 from faberon.image import (
     ImageBuildError,
     _as_uri,
-    _builder,
     _enroot_build,
+    _get_builder,
+    _get_default_containerfile,
     _parse_containerfile,
     _render_no_builder_message,
     build_image,
-    default_containerfile,
     resolve_containerfile,
 )
 
@@ -78,7 +78,7 @@ def test_parse_rejects_missing_from(tmp_path):
 def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
     """The reference Containerfile ships in the package, independent of cwd."""
     monkeypatch.chdir(tmp_path)
-    path = default_containerfile()
+    path = _get_default_containerfile()
     assert path.name == "Containerfile.python"
     assert path.parent.name == "containerfiles"
     assert path.is_file()
@@ -87,7 +87,7 @@ def test_default_containerfile_resolves_from_any_cwd(tmp_path, monkeypatch):
 
 def test_packaged_containerfiles_enroot():
     """The shipped Containerfiles must build with the enroot backend: FROM/RUN only."""
-    for path in default_containerfile().parent.iterdir():
+    for path in _get_default_containerfile().parent.iterdir():
         from_image, runs = _parse_containerfile(path)
         assert from_image, path
         assert runs, path
@@ -95,10 +95,10 @@ def test_packaged_containerfiles_enroot():
 
 def test_resolve_containerfile_by_name():
     """Bare names of the packaged Containerfiles resolve into the package."""
-    assert resolve_containerfile("Containerfile.python") == default_containerfile()
+    assert resolve_containerfile("Containerfile.python") == _get_default_containerfile()
     cuda = resolve_containerfile("Containerfile.python-cuda")
     assert cuda.name == "Containerfile.python-cuda"
-    assert cuda.parent == default_containerfile().parent
+    assert cuda.parent == _get_default_containerfile().parent
 
 
 def test_resolve_containerfile_by_path(tmp_path):
@@ -111,7 +111,9 @@ def test_resolve_containerfile_by_path(tmp_path):
     )
     # pathlib normalizes ./ away, so this is a bare name: packaged, like the
     # name alone.
-    assert resolve_containerfile("./Containerfile.python") == default_containerfile()
+    assert (
+        resolve_containerfile("./Containerfile.python") == _get_default_containerfile()
+    )
 
 
 def test_as_uri():
@@ -250,7 +252,7 @@ def test_builder_falls_back_to_enroot(monkeypatch: pytest.MonkeyPatch):
         "shutil.which",
         lambda cmd: "/usr/bin/enroot" if cmd == "enroot" else None,
     )
-    found = _builder()
+    found = _get_builder()
     assert found is not None
     argv, scheme, extra = found
     assert scheme == "enroot"
@@ -262,7 +264,9 @@ def test_build_image_uses_enroot_when_no_docker(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
     """With only enroot available, build_image takes the cycle, not docker build."""
-    monkeypatch.setattr("faberon.image._builder", lambda: (["enroot"], "enroot", {}))
+    monkeypatch.setattr(
+        "faberon.image._get_builder", lambda: (["enroot"], "enroot", {})
+    )
     called: list[tuple[Path, Path]] = []
     monkeypatch.setattr(
         "faberon.image._enroot_build",
