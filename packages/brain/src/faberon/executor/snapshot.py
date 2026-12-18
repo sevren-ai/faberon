@@ -31,8 +31,11 @@ def _sync_dependencies(snapshot: Path) -> None:
     only ever run inside the job container, while sdist builds, which would
     execute setup.py here, fail instead. ``--python`` pins the image's
     interpreter so the venv's symlink resolves inside the container.
-    ``--link-mode=copy``: otherwise a job's in-place write would poison the login node's cache and every venv built
-    from it later.
+    ``--link-mode=copy``: otherwise a job's in-place write would poison
+    the login node's cache and every venv built from it later.
+    ``--no-install-project`` keeps the environment to
+    dependencies only: the code is the commit, and a ``[build-system]``
+    repo never triggers a build backend here.
     """
     if not (snapshot / "uv.lock").is_file():
         return
@@ -48,6 +51,7 @@ def _sync_dependencies(snapshot: Path) -> None:
             "sync",
             "--locked",
             "--no-build",
+            "--no-install-project",
             "--link-mode=copy",
             "--python",
             "/usr/bin/python3",
