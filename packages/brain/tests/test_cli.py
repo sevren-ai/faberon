@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 import faberon
 from faberon import cli
 from faberon.api.app import GRACEFUL_SHUTDOWN_TIMEOUT, create_app_local
+from faberon.executor import slurm as slurm_mod
 from faberon.ledger import NewerSchemaError, SchemaError
 from faberon.schema import EventType
 
@@ -193,6 +194,8 @@ def _serve_setup(
     # Serve preflights the DB; stub the probes, there is no live Postgres here.
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
     monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
+    # The pyxis probe depends on the machine's Slurm; tests patch it per case.
+    monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: True)
     captured = {}
     monkeypatch.setattr(
         uvicorn, "run", lambda *a, **kw: captured.update({"args": a, "kwargs": kw})
@@ -334,6 +337,15 @@ def test_serve_slurm_nonexisting_image(tmp_path, monkeypatch: pytest.MonkeyPatch
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
     assert "no container image" in result.output
+
+
+def test_serve_slurm_no_pyxis(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The Slurm executor without a container plugin fails the preflight."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_SLURM)
+    monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: False)
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "--container-image" in result.output
 
 
 def test_image_build_missing_containerfile(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -546,6 +558,7 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     from faberon import image as image_mod
 
     config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: True)
     # Isolate from the machine's real default image so the offer fires.
     monkeypatch.setattr(
         cli.config, "DEFAULT_CONTAINER_IMAGE", str(tmp_path / "missing.sqsh")
@@ -576,6 +589,7 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
     from faberon import image as image_mod
 
     config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: True)
     output = tmp_path / "faberon.sqsh"
     monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))
 
@@ -602,6 +616,18 @@ def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
     assert "slurm_account" not in data
+
+
+def test_init_no_pyxis(tmp_path, monkeypatch):
+    """sbatch without the container plugin: init defaults to local, with a note."""
+    config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda cmd: "/usr/bin/sbatch")
+    monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: False)
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n")
+    assert result.exit_code == 0
+    data = tomllib.loads(config_file.read_text())
+    assert data["executor"] == "local"
+    assert "pyxis" in result.output
 
 
 def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):

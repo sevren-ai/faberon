@@ -22,6 +22,7 @@ from typer import Argument, FileText, Option, echo
 
 from . import __version__, config
 from . import image as image_mod
+from .executor import slurm as slurm_mod
 from .ledger import SCHEMA_VERSION, NewerSchemaError, SchemaError, ensure_schema
 from .schema import Event, ResearchPlan
 
@@ -179,6 +180,18 @@ def serve(
         if not image.is_file():
             echo(f"no container image at {image}", err=True)
             echo("build it with: faberon image build", err=True)
+            raise typer.Exit(code=2)
+        if not slurm_mod.pyxis_available():
+            echo(
+                "sbatch has no --container-image option: the Slurm container "
+                "plugin (pyxis) is not available",
+                err=True,
+            )
+            echo(
+                "a cluster without a container plugin cannot run campaigns; "
+                "use the local executor",
+                err=True,
+            )
             raise typer.Exit(code=2)
     db_url = settings["database_url"]
     try:
@@ -542,7 +555,15 @@ def init(
             "to the [env] section in the config file"
         )
 
-    detected = "slurm" if shutil.which("sbatch") else "local"
+    has_sbatch = shutil.which("sbatch") is not None
+    has_pyxis = slurm_mod.pyxis_available() if has_sbatch else False
+    if has_sbatch and not has_pyxis:
+        notes.append(
+            "note: sbatch is on PATH but shows no --container-image option "
+            "(no pyxis plugin): the Slurm executor cannot run jobs here, "
+            "so the default is local"
+        )
+    detected = "slurm" if has_pyxis else "local"
     executor = _ask(
         "Executor (slurm or local)",
         default=existing.get("executor") or detected,
