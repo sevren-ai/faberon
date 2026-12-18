@@ -4,6 +4,8 @@ The snapshot is the job container's view of the experiment: the pinned
 commit's tracked tree, never the live repo or its .git.
 """
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -67,3 +69,102 @@ def test_remove_snapshot(tmp_path):
     remove_snapshot(repo, "k")
     assert not snap.exists()
     remove_snapshot(repo, "k")  # already gone: no error
+
+
+_PYPROJECT = '[project]\nname = "t"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
+
+
+def _commit_deps(repo: Path) -> str:
+    """Add a minimal uv project and commit it; return the new sha."""
+    (repo / "pyproject.toml").write_text(_PYPROJECT)
+    (repo / "uv.lock").write_text("version = 1\n")
+    _git(repo, "add", "pyproject.toml", "uv.lock")
+    _git(repo, "commit", "-m", "deps")
+    return _head(repo)
+
+
+_REAL_RUN = subprocess.run
+
+
+class _UvFake:
+    """subprocess.run stand-in: real git/tar calls, faked ``uv sync``."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args, **kwargs):
+        if Path(args[0]).name == "uv":
+            self.calls.append(list(args))
+            if self.fail:
+                return subprocess.CompletedProcess(args, 1, "", "resolution failed")
+            (Path(kwargs["cwd"]) / ".venv").mkdir()
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return _REAL_RUN(args, **kwargs)
+
+
+def test_export_without_uv(tmp_path, monkeypatch):
+    """No lockfile: no venv, no uv call."""
+    repo = make_repo(tmp_path)
+    fake = _UvFake()
+    monkeypatch.setattr("faberon.executor.snapshot.subprocess.run", fake)
+
+    snap = export_snapshot(repo, _head(repo), "k")
+    assert not (snap / ".venv").exists()
+    assert fake.calls == []
+
+
+def test_export_syncs_uv(tmp_path, monkeypatch):
+    """A repo with uv.lock gets a synced .venv inside its snapshot."""
+    repo = make_repo(tmp_path)
+    sha = _commit_deps(repo)
+    fake = _UvFake()
+    monkeypatch.setattr("faberon.executor.snapshot.subprocess.run", fake)
+
+    snap = export_snapshot(repo, sha, "k")
+
+    assert (snap / ".venv").is_dir()
+    [sync] = fake.calls
+    assert "sync" in sync
+    assert "--locked" in sync
+    assert "--no-build" in sync
+    assert "/usr/bin/python3" in sync
+
+
+def test_export_sync_failure(tmp_path, monkeypatch):
+    """A failed sync raises; neither the final dir nor a temp sibling survives."""
+    repo = make_repo(tmp_path)
+    sha = _commit_deps(repo)
+    monkeypatch.setattr("faberon.executor.snapshot.subprocess.run", _UvFake(fail=True))
+
+    with pytest.raises(RuntimeError, match="uv sync failed"):
+        export_snapshot(repo, sha, "k")
+    final = snapshot_path(repo, "k")
+    assert not final.exists()
+    assert list(final.parent.iterdir()) == []
+
+
+def test_export_no_uv(tmp_path, monkeypatch):
+    """A locked repo with no uv on the login node fails with a clear message."""
+    repo = make_repo(tmp_path)
+    sha = _commit_deps(repo)
+    monkeypatch.setattr("faberon.executor.snapshot.shutil.which", lambda cmd: None)
+
+    with pytest.raises(RuntimeError, match="no uv is on PATH"):
+        export_snapshot(repo, sha, "k")
+
+
+def test_export_real_uv(tmp_path):
+    """The sync flags work against the real uv: an empty project syncs offline."""
+    if shutil.which("uv") is None or not Path("/usr/bin/python3").exists():
+        pytest.skip("needs uv and /usr/bin/python3 on this machine")
+    repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(_PYPROJECT)
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    _git(repo, "add", "pyproject.toml", "uv.lock")
+    _git(repo, "commit", "-m", "deps")
+
+    snap = export_snapshot(repo, _head(repo), "k")
+
+    assert (snap / ".venv").is_dir()
+    assert (snap / ".venv" / "bin" / "python").exists()

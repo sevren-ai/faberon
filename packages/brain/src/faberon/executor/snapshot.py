@@ -5,6 +5,12 @@ extract of the pinned commit, mounted at the repo's real path.
 The live repo and its ``.git`` never enter the
 container, so a job cannot plant a git hook that the brain's own commit
 would run on the login node.
+
+Dependencies follow the same rule. A repo with a ``uv.lock`` gets its
+environment synced into the snapshot's ``.venv`` at export time, on the
+login node, where there is network. Mounting or linking the repo's venv
+would be poisonable from inside the job; a synced copy dies with the
+snapshot.
 """
 
 import os
@@ -14,6 +20,35 @@ import tempfile
 from pathlib import Path
 
 from .protocol import _sanitize_job_id
+
+
+def _sync_dependencies(snapshot: Path) -> None:
+    """Install the repo's locked environment into the snapshot's .venv.
+
+    Runs on the login node, with network. ``--locked`` fails loudly on a
+    stale lockfile instead of silently syncing old dependencies.
+    ``--no-build`` is the host-side guard: wheels install by unpacking and
+    only ever run inside the job container, while sdist builds, which would
+    execute setup.py here, fail instead. ``--python`` pins the image's
+    interpreter so the venv's symlink resolves inside the container.
+    """
+    if not (snapshot / "uv.lock").is_file():
+        return
+    uv = shutil.which("uv")
+    if uv is None:
+        raise RuntimeError(
+            "the repo has a uv.lock but no uv is on PATH on the login node: "
+            "install uv so submit can sync the environment"
+        )
+    result = subprocess.run(
+        [uv, "sync", "--locked", "--no-build", "--python", "/usr/bin/python3"],
+        cwd=snapshot,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"uv sync failed: {detail}")
 
 
 def snapshot_path(repo: Path, submission_key: str) -> Path:
@@ -44,10 +79,10 @@ def export_snapshot(repo: Path, sha: str, submission_key: str) -> Path:
         extract = subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive.stdout)
         if extract.returncode != 0:
             raise RuntimeError("tar failed to extract the commit archive")
+        _sync_dependencies(tmp)
         # The stacked scratch bind needs its destination inside the snapshot.
-        (tmp / ".faberon" / "scratch" / _sanitize_job_id(submission_key)).mkdir(
-            parents=True
-        )
+        target_dir = tmp / ".faberon" / "scratch" / _sanitize_job_id(submission_key)
+        target_dir.mkdir(parents=True)
         os.replace(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
