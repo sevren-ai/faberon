@@ -12,6 +12,13 @@ Executors planned in future work:
 - **Cloud batch**: adapters for cloud job APIs (for example AWS Batch, GCP Batch).
 - **Kubernetes**: Jobs/CronJobs as the execution tier.
 
+## Container runtimes beyond pyxis
+
+The container is unconditional: a Slurm cluster without a container plugin cannot run campaigns, and there is no containerless opt-out by design. Two alternate drivers keep that rule while covering more sites:
+
+- **Apptainer on sites that allow it.** The sbatch render lives in one function so another runtime is a small PR. The reference cluster forbids it (non-setuid Apptainer needs unprivileged user namespaces, which are restricted there).
+- **enroot direct invocation in the batch script.** Pyxis is only a convenience wrapper. The same user-space enroot that builds the image can run the job: `enroot start` with the snapshot, scratch, and data mounts, `--root` for the network drop, the NVIDIA hook for GPUs. A cluster with enroot but no pyxis plugin gets the full container boundary with no site changes. Same runtime family as the pyxis path, so the render, the mount layout, and the integration tests largely transfer.
+
 ## Container images
 
 The deployment image is one per Faberon server today (`container_image`), built from a Containerfile packaged with the brain (`Containerfile.python` by default; `Containerfile.python-cuda` adds the CUDA toolkit for mixed campaigns).
