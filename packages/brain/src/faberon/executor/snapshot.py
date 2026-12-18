@@ -86,10 +86,12 @@ def _rewrite_shebangs(venv: Path, job_venv: Path) -> None:
             continue
         with script.open("rb") as f:
             first = f.readline()
-        if not first.startswith(b"#!") or old not in first:
+        if not first.startswith(b"#!"):
             continue
-        rest = script.read_bytes()[len(first) :]
-        script.write_bytes(first.replace(old, new) + rest)
+        data = script.read_bytes()
+        if old not in data:
+            continue
+        script.write_bytes(data.replace(old, new))
 
 
 def _get_snapshot_path(repo: Path, submission_key: str) -> Path:

@@ -88,6 +88,28 @@ def test_binary_executables(tmp_path):
     assert binary.read_bytes() == payload
 
 
+def test_rewrite_shebangs_long_path(tmp_path):
+    """Over-length interpreter paths sit on line 2 behind #!/bin/sh."""
+    bindir = tmp_path / ".venv" / "bin"
+    bindir.mkdir(parents=True)
+    script = bindir / "tool"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"'''exec' '{tmp_path}/.venv/bin/python3' \"$0\" \"$@\"\n"
+        "' '''\n"
+        "print('hi')\n"
+    )
+
+    _rewrite_shebangs(tmp_path / ".venv", Path("/repo/.venv"))
+
+    assert script.read_text() == (
+        "#!/bin/sh\n"
+        "'''exec' '/repo/.venv/bin/python3' \"$0\" \"$@\"\n"
+        "' '''\n"
+        "print('hi')\n"
+    )
+
+
 _PYPROJECT = '[project]\nname = "t"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
 
 
