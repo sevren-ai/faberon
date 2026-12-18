@@ -177,20 +177,21 @@ def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     (data / "marker").write_text("ro\n")
+    key = f"test-pyxis-{uuid.uuid4().hex[:8]}"
+    scratch = repo / ".faberon" / "scratch" / key
     inner = (
         "nvidia-smi -L | grep -q 'GPU 0' || exit 11; "
         # The live repo must be absent; the snapshot must be writable.
         f"test ! -e {shlex.quote(str(repo))}/.git || exit 12; "
         f"touch {shlex.quote(str(repo))}/faberon-snapshot-check || exit 12; "
         "getent hosts example.com >/dev/null 2>&1 && exit 13; "
-        "touch faberon-rw-check || exit 14; "
+        f"touch {shlex.quote(str(scratch))}/faberon-rw-check || exit 14; "
         f"grep -q ro {shlex.quote(str(data / 'marker'))} || exit 15; "
         f"touch {shlex.quote(str(data))}/faberon-ro-check 2>/dev/null && exit 15; "
         # The last check's success case is a failing command; without this the
         # script exits 1 even when every check passed.
         "exit 0"
     )
-    key = f"test-pyxis-{uuid.uuid4().hex[:8]}"
     request = SubmitRequest.model_validate(
         {
             "command": f"sh -c {shlex.quote(inner)}",

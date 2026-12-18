@@ -26,6 +26,8 @@ With `allow_ddash` (default true), `--` ends checking and the rest goes to the c
 
 With `inner_command`, the rest of the command line is validated against this same allowlist: `uv run python3 train.py` is revalidated as `python3 train.py`. An inner name that is not an allowlisted program must be a repo script (`uv run train.py`). A bare name that is not a `.py` script is a PATH lookup and rejected: `uv run pytest` and `uv run tool.sh` resolve outside the repo, even when a file with that name exists locally. Use a `.py` script or an explicit path (`uv run ./tool`).
 
+For a uv project, the plan command is `uv run --frozen train.py`. `--frozen` pins the lockfile that submit synced into the job's snapshot, so the job never revalidates against the index (it has no network).
+
 ### What is always rejected
 
 Unknown programs, inline code (`python -c`, `node -e`), module execution (`python -m`, which runs code from outside the repo), clustered flags, and PATH lookups through uv. To run a tool that is not itself a repo script, wrap it in a committed script that calls its library API and point the command at the script.

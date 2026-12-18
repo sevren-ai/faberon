@@ -27,8 +27,9 @@ Day-to-day setup lives in [install.md](install.md) and [configure-faberon.md](co
    Slurm's pyxis plugin mounts faberon.sqsh, the commit's snapshot
    (writable, disposable, at the repo's real path), and the scratch dir
    (writable) with enroot, then starts the job:
-     CAN:    read and write its snapshot of the commit, use its allocated
-             GPUs, write the scratch dir
+     CAN:    read and write its snapshot of the commit (its working
+             directory), use its allocated GPUs, write the scratch dir
+             (outputs, uv cache)
      CANNOT: see the live repo or its .git, see the user's home, reach the
              network, touch anything not mounted
      stdout lands in the host-side job log, so metric parsing is unaffected
@@ -43,8 +44,8 @@ Four pieces: an **OCI image** is what `docker build` makes from a Containerfile 
 
 ### How each property is enforced
 
-- **Filesystem.** The job never mounts the live repo: the executor extracts the pinned commit with `git archive` into `{repo}/.faberon/snapshots/<key>/` and binds that snapshot, writable, at the repo's real path. Writable is safe because the snapshot is disposable: remap-root lets the job remount any bind it sees, so the boundary is absence, not mount flags. The per-job scratch dir binds writable at its real path, shadowing the empty placeholder inside the snapshot. `readonly_mounts` are the only real directories the job sees, and they stay remountable; the ownership mitigation lives in [design/v0.4.0.md](design/v0.4.0.md). `--no-container-mount-home` keeps home (SSH keys, API tokens) out. The snapshot is removed when the job goes terminal; leftovers after a crash are safe to delete by hand.
-- **Dependencies.** A repo with a `uv.lock` gets its environment synced into the snapshot at submit (`uv sync --locked --no-build --python /usr/bin/python3`, on the login node). The venv is per-experiment and dies with the snapshot, so a job poisoning its packages can never reach the host or a later job. `--no-build` is the host-side guard: wheels install by unpacking and only ever run inside the job container; sdist builds, which would execute package code on the login node, fail instead. `--locked` fails loudly on a stale lockfile: run `uv lock` and commit. The `--python` pin means the login node's `/usr/bin/python3` must be the image's interpreter.
+- **Filesystem.** The job never mounts the live repo: the executor extracts the pinned commit with `git archive` into `{repo}/.faberon/snapshots/<key>/` and binds that snapshot, writable, at the repo's real path. Writable is safe because the snapshot is disposable: remap-root lets the job remount any bind it sees, so the boundary is absence, not mount flags. The per-job scratch dir binds writable at its real path, shadowing the empty placeholder inside the snapshot. The job's working directory is the snapshot root, so repo-relative scripts resolve as validated at campaign creation; outputs that must outlive the job belong in the scratch dir. `readonly_mounts` are the only real directories the job sees, and they stay remountable; the ownership mitigation lives in [design/v0.4.0.md](design/v0.4.0.md). `--no-container-mount-home` keeps home (SSH keys, API tokens) out. The snapshot is removed when the job goes terminal; leftovers after a crash are safe to delete by hand.
+- **Dependencies.** A repo with a `uv.lock` gets its environment synced into the snapshot at submit (`uv sync --locked --no-build --python /usr/bin/python3`, on the login node). The venv is per-experiment and dies with the snapshot, so a job poisoning its packages can never reach the host or a later job. `--no-build` is the host-side guard: wheels install by unpacking and only ever run inside the job container; sdist builds, which would execute package code on the login node, fail instead. `--locked` fails loudly on a stale lockfile: run `uv lock` and commit. The `--python` pin means the login node's `/usr/bin/python3` must be the image's interpreter. In the job, the batch script exports `UV_CACHE_DIR` into the per-job scratch dir: uv initializes `$HOME/.cache/uv` even for a satisfied venv, and home is not mounted.
 - **Network.** Pyxis has no network flag, so the executor renders `--container-remap-root` and wraps the command in `unshare -n`: the job drops into an empty network namespace before it starts.
 - **GPU.** `NVIDIA_VISIBLE_DEVICES=all` goes into the sbatch submission environment, and `--container-env` carries it into the container, where enroot's NVIDIA hook mounts the driver. (The `--export=ALL,var=val` flag form kills batch jobs on the reference cluster.) Slurm's device cgroup still confines the job to its allocated GPUs.
 
@@ -75,6 +76,7 @@ Read the job log first: `{repo}/.faberon/scratch/<key>/<key>-<jobid>.out` (host-
 | exit 14 | scratch not writable |
 | exit 15 | data mount missing or writable (`readonly_mounts`) |
 | `uv sync failed` at submit | the lockfile is stale (run `uv lock` and commit), a package ships no wheel (`--no-build` refuses sdist builds on the login node), or the login node's `/usr/bin/python3` does not match the image's interpreter |
+| `Failed to initialize cache` from uv in a job | uv always creates `$HOME/.cache/uv` and home is not mounted; the rendered batch script exports `UV_CACHE_DIR` into the scratch dir, so this means the job ran outside the rendered script |
 | `pyxis: couldn't start container` | image path or a mount source missing on the compute node; put the sqsh and mounts on the shared filesystem, readable |
 | `cat: .../<user>-groups: No such file or directory` | cosmetic site-hook noise; ignore |
 | `nvidia-smi: No such file or directory` in the container | musl-based image (Alpine); the NVIDIA hook needs glibc, rebuild from `ubuntu:24.04` |

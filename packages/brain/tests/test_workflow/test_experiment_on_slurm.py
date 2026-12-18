@@ -120,7 +120,8 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
     sha = _init_repo(tmp_path)
     # -arch=native: compile for the GPU on the node that runs the job (H100).
     # The repo path mounts a snapshot of this commit, so {tmp_path}/t.cu
-    # resolves inside the container; the scratch dir is the writable cwd.
+    # resolves inside the container; the snapshot is the writable cwd, so
+    # -o t lands there and dies with the job.
     command = Command(
         program="sh",
         args=[
@@ -167,6 +168,55 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
         EventType.EXPERIMENT_COMPLETED,
         EventType.EXPERIMENT_JUDGED,
     ]
+
+
+def test_uv_run_slurm(dbos, tmp_path, container_image):
+    """The exact plan command for a uv project: `uv run --frozen train.py`.
+
+    Submit syncs the locked dependency into the snapshot; the job imports it
+    with no network and no home mounted, from the snapshot as its working
+    directory.
+    """
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "exp"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
+        'dependencies = ["packaging>=23"]\n'
+    )
+    (tmp_path / "train.py").write_text(
+        "from packaging.version import Version\n"
+        'assert Version("1.10") > Version("1.9"), "dependency not importable"\n'
+        'print("val_bpb: 1.10")\n'
+    )
+    subprocess.run(["uv", "lock"], cwd=tmp_path, check=True, capture_output=True)
+    sha = _init_repo(tmp_path)
+    command = Command(program="uv", args=["run", "--frozen", "train.py"])
+    submission_key = f"uv-{uuid.uuid4().hex}"
+    account = faberon_config.slurm_account()
+    assert account is not None
+    executor = SlurmExecutor(
+        account=account,
+        container_image=container_image,
+        max_walltime=10,
+    )
+    ledger = Ledger(faberon_config.database_url())
+    runtime = Runtime(executor, ledger, config_name=f"uv-{uuid.uuid4().hex}")
+    DBOS.register_instance(runtime)
+    DBOS.launch()
+
+    judgment = runtime.run_experiment(
+        ExperimentSetup(
+            campaign_id=uuid.uuid4(),
+            command=command,
+            submission_key=submission_key,
+            metric="val_bpb",
+            repo_path=str(tmp_path),
+            baseline=1.23,
+            poll_interval_seconds=5.0,
+            walltime=10,
+            index=1,
+            sha=sha,
+        )
+    )
+    assert judgment.judgment == "keep"
 
 
 def test_experiment_on_slurm(dbos, tmp_path, container_image):

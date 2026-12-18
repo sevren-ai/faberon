@@ -59,10 +59,17 @@ class ContainerSpec:
     readonly_mounts: tuple[str, ...] = ()
 
 
-def _render_script(command: Sequence[str], *, drop_network: bool = False) -> str:
+def _render_script(
+    command: Sequence[str],
+    *,
+    drop_network: bool = False,
+    uv_cache_dir: str | None = None,
+) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
+    if uv_cache_dir is not None:
+        script += f"export UV_CACHE_DIR={shlex.quote(uv_cache_dir)}\n"
     quoted = " ".join(shlex.quote(a) for a in command)
     if drop_network:
         # Drop the job into an empty network namespace before its command runs.
@@ -119,7 +126,10 @@ def _render_sbatch(
     drop_network = container is not None
     if drop_network:
         args += _render_container_args(container, gpus=gpus)
-    script = _render_script(command, drop_network=drop_network)
+    uv_cache_dir = f"{container.scratch}/.uv-cache" if container is not None else None
+    script = _render_script(
+        command, drop_network=drop_network, uv_cache_dir=uv_cache_dir
+    )
     args += ["--wrap", script]
     return args
 
@@ -232,7 +242,8 @@ class SlurmExecutor:
             / "scratch"
             / _sanitize_job_id(request.submission_key)
         )
-        # The one place the job may write; private to the submitting user.
+        # Scratch holds the job's outputs and its uv cache; private to the
+        # submitting user.
         scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(scratch, 0o700)
         # The job sees a disposable snapshot of its commit, never the live repo.
@@ -251,12 +262,13 @@ class SlurmExecutor:
             # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
             # submission environment, so the value must be present there.
             env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "all"}
+        # The working directory is the snapshot
         result = subprocess.run(
             _render_sbatch(
                 job_name,
                 self._account,
                 request.argv,
-                cwd=str(scratch),
+                cwd=request.cwd,
                 output=request.output_path,
                 gpus=gpus,
                 time_limit=walltime,

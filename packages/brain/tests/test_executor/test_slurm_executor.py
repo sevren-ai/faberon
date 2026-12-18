@@ -1,13 +1,14 @@
 """Unit tests for the pure logic of faberon.executor.slurm.
 
-These test module-level functions only: script rendering, sbatch command
-construction, sacct parsing, and Slurm-state to JobState mapping. The
-subprocess orchestration (which commands to call, idempotency lookup) is
-not tested here; it is verified on-cluster by
+These test module-level functions (script rendering, sbatch command
+construction, sacct parsing, Slurm-state to JobState mapping) plus one
+submit-level test for the working directory and the job environment. The
+rest of the subprocess orchestration is verified on-cluster by
 test_slurm_integration.py.
 """
 
 import logging
+import subprocess
 
 import pytest
 
@@ -23,6 +24,8 @@ from faberon.executor.slurm import (
     _render_sbatch,
     _render_script,
 )
+
+from ..conftest import _git, make_repo
 
 
 @pytest.fixture
@@ -43,6 +46,20 @@ def test_render_script_drop_network():
     """A drop_network script drops the network before exec'ing the command."""
     script = _render_script(["python", "train.py", "--x=1 2"], drop_network=True)
     assert script == "#!/bin/sh\nset -eu\nexec unshare -n python train.py '--x=1 2'\n"
+
+
+def test_render_script_uv_cache():
+    """The uv cache export precedes the exec: home is not mounted in the job."""
+    script = _render_script(
+        ["uv", "run", "train.py"],
+        drop_network=True,
+        uv_cache_dir="/s/k1/.uv-cache",
+    )
+    assert script == (
+        "#!/bin/sh\nset -eu\n"
+        "export UV_CACHE_DIR=/s/k1/.uv-cache\n"
+        "exec unshare -n uv run train.py\n"
+    )
 
 
 def test_render_container_args():
@@ -102,7 +119,9 @@ def test_render_sbatch_with_container():
         container=spec,
     )
     assert args[-2] == "--wrap"
-    assert args[-1] == _render_script(["python", "train.py"], drop_network=True)
+    assert args[-1] == _render_script(
+        ["python", "train.py"], drop_network=True, uv_cache_dir="/s/k1/.uv-cache"
+    )
     assert args[1:7] == [
         "--parsable",
         "--account=minerva",
@@ -236,6 +255,44 @@ def test_walltime_clamp_warning(caplog, image):
     with caplog.at_level(logging.WARNING, logger="faberon.executor.slurm"):
         assert executor._get_effective_walltime(request) == 60
     assert "requested 90 min, clamped to the deployment cap of 60" in caplog.text
+
+
+def test_submit_uv_cache(tmp_path, monkeypatch):
+    """The job runs in the snapshot (repo path) with a writable uv cache."""
+    repo = make_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor("minerva", container_image=str(image))
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+
+    def fake_run(args, **kwargs):
+        if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
+            calls.append(list(args))
+            stdout = "424242\n" if args[0] == "sbatch" else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        # git/tar for the snapshot export run for real.
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    request = SubmitRequest(
+        argv=["uv", "run", "--frozen", "train.py"],
+        submission_key="k1",
+        walltime=10,
+        output_path=str(repo / ".faberon" / "k1.out"),
+        cwd=str(repo),
+        sha=sha,
+    )
+    result = executor.submit(request)
+
+    assert result.job_id == "424242"
+    sbatch = next(c for c in calls if c[0] == "sbatch")
+    assert f"--chdir={repo}" in sbatch
+    script = sbatch[sbatch.index("--wrap") + 1]
+    scratch = repo / ".faberon" / "scratch" / "k1"
+    assert f"export UV_CACHE_DIR={scratch}/.uv-cache" in script
+    assert "exec unshare -n uv run --frozen train.py" in script
 
 
 @pytest.mark.parametrize(
