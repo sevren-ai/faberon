@@ -16,6 +16,7 @@ from .protocol import (
     SubmitResult,
     _sanitize_job_id,
 )
+from .snapshot import export_snapshot, remove_snapshot
 
 # Prefix keeps Faberon job names apart from unrelated jobs on a shared cluster
 JOB_NAME_PREFIX = "faberon:"
@@ -44,10 +45,16 @@ _FAILED_STATES = {
 
 @dataclasses.dataclass(frozen=True)
 class ContainerSpec:
-    """What a job needs to run in a container: the image plus the bind mounts."""
+    """What a job needs to run in a container: the image plus the bind mounts.
+
+    ``repo`` is the repo's real path and the mount destination; ``repo_source``
+    is the disposable snapshot of the pinned commit actually mounted there.
+    The live repo and its ``.git`` never enter the container.
+    """
 
     image: str
     repo: str
+    repo_source: str
     scratch: str
     readonly_mounts: tuple[str, ...] = ()
 
@@ -67,7 +74,7 @@ def _render_script(command: Sequence[str], *, drop_network: bool = False) -> str
 
 def _render_container_args(spec: ContainerSpec, *, gpus: int) -> list[str]:
     """The pyxis flags that confine one job."""
-    mounts = [f"{spec.repo}:{spec.repo}:ro"]
+    mounts = [f"{spec.repo_source}:{spec.repo}"]
     mounts += [f"{path}:{path}:ro" for path in spec.readonly_mounts]
     # Scratch comes last, so it shadows its own subdirectory of the repo.
     mounts.append(f"{spec.scratch}:{spec.scratch}")
@@ -228,9 +235,14 @@ class SlurmExecutor:
         # The one place the job may write; private to the submitting user.
         scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(scratch, 0o700)
+        # The job sees a disposable snapshot of its commit, never the live repo.
+        snapshot = export_snapshot(
+            Path(request.cwd), request.sha, request.submission_key
+        )
         container = ContainerSpec(
             image=self._container_image,
             repo=request.cwd,
+            repo_source=str(snapshot),
             scratch=str(scratch),
             readonly_mounts=tuple(request.readonly_mounts),
         )
@@ -266,6 +278,10 @@ class SlurmExecutor:
         if live is not None:
             return live
         return self._get_sacct_state(job_id)
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """Remove the job's repo snapshot. Scratch and the job log stay."""
+        remove_snapshot(Path(cwd), submission_key)
 
     def cancel(self, job_id: str) -> None:
         result = subprocess.run(["scancel", job_id], capture_output=True, text=True)

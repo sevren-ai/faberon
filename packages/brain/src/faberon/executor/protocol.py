@@ -36,6 +36,7 @@ class SubmitRequest(BaseModel):
     gpus: int = Field(default=1, ge=1)
     output_path: str = Field(min_length=1)
     cwd: str = Field(min_length=1)
+    sha: str = Field(min_length=1)
     readonly_mounts: list[str] = Field(default_factory=list)
 
 
@@ -73,3 +74,6 @@ class Executor(Protocol):
 
     def cancel(self, job_id: str) -> None:
         """Cancel a job if it is still running."""
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """Release per-job resources (the repo snapshot) after a terminal state."""

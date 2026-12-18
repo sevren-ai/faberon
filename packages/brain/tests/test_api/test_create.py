@@ -59,6 +59,9 @@ def test_create_campaign(api: ApiFixture):
     assert EventType.EXPERIMENT_COMPLETED in types
     assert EventType.EXPERIMENT_JUDGED in types
 
+    # Each experiment released its snapshot once its job went terminal.
+    assert api.executor.cleaned == [f"{camp_id}:1", f"{camp_id}:2", f"{camp_id}:3"]
+
 
 def test_outside_repo(api: ApiFixture):
     """A plan whose target_file escapes the repo is rejected before starting."""
@@ -76,6 +79,27 @@ def test_no_readonly_root(api: ApiFixture):
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
     assert "no Faberon readonly_root" in response.json()["detail"]
+
+
+def test_readonly_mount_overlapping_repo(api: ApiFixture, monkeypatch):
+    """A data mount overlapping the repo would expose the live .git: rejected."""
+    parent = str(Path(api.repo_path).parent)
+    monkeypatch.setattr(config, "readonly_root", lambda: parent)
+    for mount in (api.repo_path, parent):
+        body = _create_body(str(uuid.uuid4()), api.repo_path)
+        body["plan"]["readonly_mounts"] = [mount]
+        response = api.client.post("/v0/campaigns", json=body)
+        assert response.status_code == 422
+        assert "must not overlap the experiment repo" in response.json()["detail"]
+
+
+def test_dot_git_target(api: ApiFixture):
+    """A target inside .git is rejected before any host-side write happens."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["target_file"] = ".git/config"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "must not be inside .git" in response.json()["detail"]
 
 
 def test_readonly_mount_escape(api: ApiFixture, tmp_path, monkeypatch):

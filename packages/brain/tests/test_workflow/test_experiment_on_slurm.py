@@ -25,7 +25,23 @@ from faberon.ledger import Ledger
 from faberon.schema import Command, EventType
 from faberon.workflow import ExperimentSetup, Runtime
 
+from ..conftest import _git
+
 pytestmark = [pytest.mark.postgres, pytest.mark.slurm]
+
+
+def _init_repo(repo: Path) -> str:
+    """Commit the repo's current contents and return HEAD.
+
+    The executor snapshots the request's sha with git archive, so the test
+    repo must be a real git repo and the setup's sha must be real.
+    """
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "init")
+    return _git(repo, "rev-parse", "HEAD")
 
 
 @pytest.fixture
@@ -101,9 +117,10 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
         "int main() { k<<<1,1>>>(); cudaDeviceSynchronize();"
         " return (int)cudaGetLastError(); }\n"
     )
+    sha = _init_repo(tmp_path)
     # -arch=native: compile for the GPU on the node that runs the job (H100).
-    # The repo mounts read-only at its host path; the scratch dir is the
-    # writable cwd, so -o t lands there.
+    # The repo path mounts a snapshot of this commit, so {tmp_path}/t.cu
+    # resolves inside the container; the scratch dir is the writable cwd.
     command = Command(
         program="sh",
         args=[
@@ -136,7 +153,7 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
             poll_interval_seconds=5.0,
             walltime=10,
             index=1,
-            sha="0" * 40,
+            sha=sha,
             gpus=1,
         )
     )
@@ -157,6 +174,7 @@ def test_experiment_on_slurm(dbos, tmp_path, container_image):
     # The job prints the metric to stdout, which lands in the job log at
     # {repo}/.faberon/{submission_key}.out; the workflow parses it from there.
     (tmp_path / "train.py").write_text("print('val_bpb: 1.10')\n")
+    sha = _init_repo(tmp_path)
     command = Command(program="python3", args=["train.py"])
     submission_key = f"slurm-{uuid.uuid4().hex}"
     account = faberon_config.slurm_account()
@@ -183,7 +201,7 @@ def test_experiment_on_slurm(dbos, tmp_path, container_image):
             poll_interval_seconds=5.0,
             walltime=10,
             index=1,
-            sha="0" * 40,
+            sha=sha,
         )
     )
     assert judgment.judgment == "keep"

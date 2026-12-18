@@ -102,6 +102,9 @@ class LocalExecutor:
             raise KeyError(job_id)
         return self._refresh(record)
 
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """No per-job resources to release; the registry record stays."""
+
     def cancel(self, job_id: str) -> None:
         record = _read_record(self._get_record_path(job_id))
         if record is None:

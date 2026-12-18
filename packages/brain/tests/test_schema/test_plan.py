@@ -556,3 +556,24 @@ def test_resolve_target_in_repo_allows_inner_dotdot(tmp_path):
     """``..`` that stays inside the repo is fine."""
     resolved = resolve_target_in_repo(str(tmp_path), "sub/../train.py")
     assert resolved == (tmp_path / "train.py").resolve()
+
+
+def test_resolve_target_in_repo_rejects_dot_git(tmp_path):
+    """The proposer's host-side write must never reach into .git."""
+    with pytest.raises(ValueError, match="must not be inside .git"):
+        resolve_target_in_repo(str(tmp_path), ".git/config")
+    with pytest.raises(ValueError, match="must not be inside .git"):
+        resolve_target_in_repo(str(tmp_path), "sub/../.git/hooks/pre-commit")
+
+
+def test_command_script_in_dot_git_rejected(tmp_path):
+    """A script under .git is rejected even when the file exists."""
+    hooks = tmp_path / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-commit").write_text("#!/bin/sh\n")
+    with pytest.raises(ValueError, match="must not run a script inside .git"):
+        check_command(
+            str(tmp_path),
+            Command(program="bash", args=[".git/hooks/pre-commit"]),
+            _POLICIES,
+        )

@@ -1,5 +1,6 @@
 """Durable experiment workflow: submit, poll, parse, judge, record."""
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -12,6 +13,8 @@ from ..schema.events import Actor, Event, EventType
 from ..schema.plan import Command
 from .models import ExperimentResult, ExperimentSetup
 from .tree import ensure_exclude
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_setup(setup: ExperimentSetup) -> ExperimentSetup:
@@ -44,6 +47,7 @@ class Runtime:
         submission_key: str,
         walltime: int,
         repo_path: str,
+        sha: str,
         gpus: int,
         readonly_mounts: list[str],
     ) -> SubmitResult:
@@ -58,9 +62,20 @@ class Runtime:
             gpus=gpus,
             output_path=str(output_path),
             cwd=repo_path,
+            sha=sha,
             readonly_mounts=readonly_mounts,
         )
         return self.executor.submit(request)
+
+    @DBOS.step()
+    def cleanup_snapshot_step(self, repo_path: str, submission_key: str) -> None:
+        """Drop the job's disposable repo snapshot. Never fails the experiment."""
+        try:
+            self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
+        except OSError as e:
+            logger.warning(
+                "could not remove the snapshot for %s: %s", submission_key, e
+            )
 
     @DBOS.step()
     def status_step(self, job_id: str) -> JobInfo:
@@ -113,6 +128,7 @@ class Runtime:
             setup.submission_key,
             setup.walltime,
             setup.repo_path,
+            setup.sha,
             setup.gpus,
             setup.readonly_mounts,
         )
@@ -136,6 +152,9 @@ class Runtime:
         while not info.state.is_terminal:
             DBOS.sleep(setup.poll_interval_seconds)
             info = self.status_step(job_id)
+
+        # The job is now terminal: clean up
+        self.cleanup_snapshot_step(setup.repo_path, setup.submission_key)
 
         metric_value: float | None = None
         if info.state == JobState.COMPLETED and info.exit_code == 0:

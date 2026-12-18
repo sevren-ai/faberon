@@ -15,25 +15,34 @@ Day-to-day setup lives in [install.md](install.md) and [configure-faberon.md](co
 
 2. submit, on the login node, for every job:
 
+   git archive <sha> --> {repo}/.faberon/snapshots/<key>/   (tracked tree, no .git)
    sbatch --container-image=faberon.sqsh        <- the file built in step 1
-          --container-mounts=repo:ro,scratch:rw
+          --container-mounts=snapshot:repo,scratch:scratch
           --no-container-mount-home --container-remap-root
           --container-env=NVIDIA_VISIBLE_DEVICES  (GPU jobs)
 
 3. run, on the compute node, inside the container:
 
-   Slurm's pyxis plugin mounts faberon.sqsh, the repo (read-only),
-   and the scratch dir (writable) with enroot, then starts the job:
-     CAN:    read the repo, use its allocated GPUs, write the scratch dir
-     CANNOT: see the user's home, reach the network, touch anything not mounted
+   Slurm's pyxis plugin mounts faberon.sqsh, the commit's snapshot
+   (writable, disposable, at the repo's real path), and the scratch dir
+   (writable) with enroot, then starts the job:
+     CAN:    read and write its snapshot of the commit, use its allocated
+             GPUs, write the scratch dir
+     CANNOT: see the live repo or its .git, see the user's home, reach the
+             network, touch anything not mounted
      stdout lands in the host-side job log, so metric parsing is unaffected
+
+4. cleanup, on the login node, when the job goes terminal:
+
+   the snapshot dir is removed (the commit re-creates it on demand);
+   scratch and the job log stay
 ```
 
 Four pieces: an **OCI image** is what `docker build` makes from a Containerfile (the portable source form); a **squashfs** (`.sqsh`) is that image packed into one read-only file (what the cluster mounts); **enroot** converts and runs these unprivileged; **pyxis** is the Slurm plugin that starts each job inside the mounted image. Faberon touches only pyxis (sbatch flags) and the `.sqsh` file (`container_image`); docker and podman are image builders only and never run on compute nodes.
 
 ### How each property is enforced
 
-- **Filesystem.** `--container-mounts` binds the repo read-only and the per-job scratch dir writable, both at their host paths; the scratch bind comes after the repo bind so it shadows its own subdirectory. `--no-container-mount-home` keeps home (SSH keys, API tokens) out.
+- **Filesystem.** The job never mounts the live repo: the executor extracts the pinned commit with `git archive` into `{repo}/.faberon/snapshots/<key>/` and binds that snapshot, writable, at the repo's real path. Writable is safe because the snapshot is disposable: remap-root lets the job remount any bind it sees, so the boundary is absence, not mount flags. The per-job scratch dir binds writable at its real path, shadowing the empty placeholder inside the snapshot. `readonly_mounts` are the only real directories the job sees, and they stay remountable; the ownership mitigation lives in [design/v0.4.0.md](design/v0.4.0.md). `--no-container-mount-home` keeps home (SSH keys, API tokens) out. The snapshot is removed when the job goes terminal; leftovers after a crash are safe to delete by hand.
 - **Network.** Pyxis has no network flag, so the executor renders `--container-remap-root` and wraps the command in `unshare -n`: the job drops into an empty network namespace before it starts.
 - **GPU.** `NVIDIA_VISIBLE_DEVICES=all` goes into the sbatch submission environment, and `--container-env` carries it into the container, where enroot's NVIDIA hook mounts the driver. (The `--export=ALL,var=val` flag form kills batch jobs on the reference cluster.) Slurm's device cgroup still confines the job to its allocated GPUs.
 
@@ -59,7 +68,7 @@ Read the job log first: `{repo}/.faberon/scratch/<key>/<key>-<jobid>.out` (host-
 | Symptom | Meaning |
 |---|---|
 | exit 11 | no GPU in the container (`NVIDIA_VISIBLE_DEVICES` not reaching the hook) |
-| exit 12 | repo writable (read-only bind failed) |
+| exit 12 | live repo leaked into the job (`.git` visible at the repo path) or the snapshot not writable |
 | exit 13 | network reachable (network drop failed) |
 | exit 14 | scratch not writable |
 | exit 15 | data mount missing or writable (`readonly_mounts`) |

@@ -63,6 +63,7 @@ class FakeExecutor:
         self._max_gpus = max_gpus
         self.submit_count = 0
         self.requests: list[SubmitRequest] = []
+        self.cleaned: list[str] = []
 
     def submit(self, request: SubmitRequest) -> SubmitResult:
         self.submit_count += 1
@@ -90,6 +91,10 @@ class FakeExecutor:
 
     def cancel(self, job_id: str) -> None:
         pass
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """Record the cleanup so tests can assert it ran."""
+        self.cleaned.append(submission_key)
 
 
 class FakeFileExecutor:
@@ -134,6 +139,9 @@ class FakeFileExecutor:
         if job["state"] == JobState.RUNNING.value:
             job["state"] = JobState.CANCELLED.value
             self._save(state)
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """No snapshots in the fake; nothing to release."""
 
     # Test helpers (called by the parent process, not by the workflow).
 

@@ -21,7 +21,7 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 | `slurm_account` | Slurm account to bill jobs to. Required with the Slurm executor. |
 | `slurm_gpus` | Max GPUs per job (default 1). Plans request GPUs per job via their `gpus` field; requests above this cap are rejected at campaign creation. Slurm executor only. |
 | `container_image` | The container image file every Slurm job runs in. Required with the Slurm executor; see below. |
-| `readonly_root` | Allowlist root for a plan's `readonly_mounts` (datasets, weights a job may read). Unset: plans may not name data mounts. |
+| `readonly_root` | Allowlist root for a plan's `readonly_mounts` (datasets, weights a job may read). Unset: plans may not name data mounts. Entries may not overlap the experiment repo. |
 | `host` | Address `faberon serve` binds to (default `127.0.0.1`). |
 | `port` | Port `faberon serve` binds to (default `8000`). |
 | `api_url` | Where clients reach the server. Default: derived from `host` and `port`, so it cannot drift from them. Only set it for remote access. |
@@ -70,6 +70,8 @@ One image per deployment, carrying the union of the toolchains your campaigns us
 If the machine has no image builder, the command prints a build-elsewhere recipe; the moving parts are explained in [internals.md](internals.md).
 
 Jobs inside the container run with no network, so everything the experiment needs at runtime must be installed at build time. Large, slow-changing data (datasets, weights) is better given to the plan as `readonly_mounts` under a `readonly_root`.
+
+The job never sees the live repo either. It runs in a writable, disposable snapshot of the experiment's commit, so its writes cannot reach the real tree and no `.git` hook can be planted for the campaign loop's own commits.
 
 For the full build routes, rebuild procedure, and container troubleshooting, see [internals.md](internals.md).
 

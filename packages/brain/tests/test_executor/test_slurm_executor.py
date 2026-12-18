@@ -50,12 +50,15 @@ def test_render_container_args():
     spec = ContainerSpec(
         image="/img/f.sqsh",
         repo="/home/u/repo",
+        repo_source="/home/u/repo/.faberon/snapshots/k1",
         scratch="/home/u/repo/.faberon/scratch/k1",
     )
     assert _render_container_args(spec, gpus=2) == [
         "--container-image=/img/f.sqsh",
         "--no-container-mount-home",
-        "--container-mounts=/home/u/repo:/home/u/repo:ro,"
+        # The snapshot mounts writable at the repo's real path: a disposable
+        # copy, so writes and remounts can never reach the live repo.
+        "--container-mounts=/home/u/repo/.faberon/snapshots/k1:/home/u/repo,"
         "/home/u/repo/.faberon/scratch/k1:/home/u/repo/.faberon/scratch/k1",
         "--container-remap-root",
         "--container-env=NVIDIA_VISIBLE_DEVICES",
@@ -67,12 +70,13 @@ def test_render_readonly_mounts():
     spec = ContainerSpec(
         image="/i",
         repo="/r",
+        repo_source="/snap/k1",
         scratch="/s/k1",
         readonly_mounts=("/data/imagenet", "/data/weights"),
     )
     args = _render_container_args(spec, gpus=1)
     assert args[2] == (
-        "--container-mounts=/r:/r:ro,"
+        "--container-mounts=/snap/k1:/r,"
         "/data/imagenet:/data/imagenet:ro,"
         "/data/weights:/data/weights:ro,"
         "/s/k1:/s/k1"
@@ -81,14 +85,14 @@ def test_render_readonly_mounts():
 
 def test_render_container_args_cpu_only():
     """CPU-only jobs skip the GPU environment wiring."""
-    spec = ContainerSpec(image="/i", repo="/r", scratch="/s")
+    spec = ContainerSpec(image="/i", repo="/r", repo_source="/snap/k1", scratch="/s")
     args = _render_container_args(spec, gpus=0)
     assert not any("NVIDIA" in a for a in args)
 
 
 def test_render_sbatch_with_container():
     """A containerized job gets the pyxis flags and the unshare -n script."""
-    spec = ContainerSpec(image="/i", repo="/r", scratch="/s/k1")
+    spec = ContainerSpec(image="/i", repo="/r", repo_source="/snap/k1", scratch="/s/k1")
     args = _render_sbatch(
         "faberon:exp-1",
         "minerva",
@@ -160,6 +164,7 @@ def test_effective_walltime(walltime, max_walltime, expected, image):
         walltime=walltime,
         output_path="/o",
         cwd="/r",
+        sha="0" * 40,
     )
     assert executor._get_effective_walltime(request) == expected
 
@@ -173,6 +178,7 @@ def test_effective_walltime_no_cap(image):
         walltime=90,
         output_path="/o",
         cwd="/r",
+        sha="0" * 40,
     )
     assert executor._get_effective_walltime(request) == 90
 
@@ -196,6 +202,7 @@ def test_effective_gpus(gpus, max_gpus, expected, image):
         gpus=gpus,
         output_path="/o",
         cwd="/r",
+        sha="0" * 40,
     )
     assert executor._effective_gpus(request) == expected
 
@@ -209,6 +216,7 @@ def test_gpu_clamp_warning(caplog, image):
         gpus=8,
         output_path="/o",
         cwd="/r",
+        sha="0" * 40,
     )
     with caplog.at_level(logging.WARNING, logger="faberon.executor.slurm"):
         assert executor._effective_gpus(request) == 4
@@ -223,6 +231,7 @@ def test_walltime_clamp_warning(caplog, image):
         walltime=90,
         output_path="/o",
         cwd="/r",
+        sha="0" * 40,
     )
     with caplog.at_level(logging.WARNING, logger="faberon.executor.slurm"):
         assert executor._get_effective_walltime(request) == 60

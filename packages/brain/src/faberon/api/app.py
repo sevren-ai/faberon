@@ -185,6 +185,22 @@ def _launch_campaign(
         raise HTTPException(status_code=422, detail=str(e)) from e
     plan = plan.model_copy(update={"readonly_mounts": resolved_mounts})
 
+    # A data mount that overlaps the repo would hand the live .git to the
+    # container; jobs must only ever see the snapshot of their commit.
+    repo_resolved = Path(repo_path).resolve()
+    for mount in resolved_mounts:
+        mount_path = Path(mount)
+        if mount_path.is_relative_to(repo_resolved) or repo_resolved.is_relative_to(
+            mount_path
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"readonly_mounts entry {mount!r} must not overlap the "
+                    "experiment repo"
+                ),
+            )
+
     # A plan may not request more GPUs per job than the deployment allows.
     if max_gpus is not None and plan.gpus > max_gpus:
         raise HTTPException(
