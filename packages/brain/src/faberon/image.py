@@ -377,11 +377,12 @@ def check_job_interpreter(job_python: str, image: Path, env: dict[str, str]) -> 
         )
 
 
-def register_in_config(output: Path) -> bool:
+def register_in_config() -> bool:
     """Write container_image into the config unless already set. True if written."""
-    if config.load().get("container_image"):
+    cfg = config.load()
+    if cfg.get("container_image"):
         return False
-    values = {key: value for key, value in config.load().items() if key != "env"}
-    values["container_image"] = str(output)
-    config.write(config.config_path(), values, dict(config.load().get("env", {})))
+    values = {key: value for key, value in cfg.items() if key != "env"}
+    values["container_image"] = config.DEFAULT_CONTAINER_IMAGE
+    config.write(config.config_path(), values, dict(cfg.get("env", {})))
     return True

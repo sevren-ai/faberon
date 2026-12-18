@@ -660,7 +660,7 @@ def init(
                 except image_mod.ImageBuildError as exc:
                     echo(str(exc), err=True)
                 else:
-                    image_mod.register_in_config(image_path)
+                    image_mod.register_in_config()
                     echo(f"image ready at {image_path}")
             else:
                 echo(
@@ -972,7 +972,7 @@ def image_build(
     except image_mod.ImageBuildError as exc:
         echo(str(exc), err=True)
         raise typer.Exit(code=2) from None
-    if image_mod.register_in_config(output):
+    if image_mod.register_in_config():
         echo(f"wrote container_image to {config.config_path()}")
     echo(f"image ready at {output}")
 
