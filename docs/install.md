@@ -55,7 +55,7 @@ The brain requires Python 3.14; uv installs a managed one on first use if the sy
 
 ### A3. Install Node (optional)
 
-Only needed if you want the chat interface. Faberon Chat needs Node 22.19 or newer.
+Only needed if you want the chat interface. Faberon Chat needs Node 22.24.0+, 24.24.0+, or 26.15.1+; older releases carry known CVEs. Check with `node --version`.
 
 On Fedora:
 
@@ -114,11 +114,11 @@ The brain requires Python 3.14; uv installs a managed one on first use if the sy
 
 ### B3. Install Node (optional)
 
-Only needed if you want the chat interface. Faberon Chat needs Node 22.19 or newer, installed in user space since there is no sudo:
+Only needed if you want the chat interface. Faberon Chat needs Node 22.24.0+, 24.24.0+, or 26.15.1+; older releases carry known CVEs. Check with `node --version`. Install it in user space, since there is no sudo:
 
 ```bash
 mkdir -p ~/.local/node
-curl -fsSL https://nodejs.org/dist/v22.23.1/node-v22.23.1-linux-x64.tar.xz | tar -xJ --strip-components=1 -C ~/.local/node
+curl -fsSL https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz | tar -xJ --strip-components=1 -C ~/.local/node
 export PATH="$HOME/.local/node/bin:$PATH"   # add to your shell profile
 ```
 
@@ -156,7 +156,7 @@ The wizard generates the API token, asks for the LLM model and the experiment re
 
 ## 6. Install Faberon Chat (optional)
 
-Skip this section if you do not want the chat interface. It needs Node 22.19 or newer (step A3 or B3 of your track).
+Skip this section if you do not want the chat interface. It needs Node (step A3 or B3 of your track).
 
 Faberon Chat is a Pi extension. Install the Pi CLI and register the extension from npm:
 
