@@ -1,16 +1,23 @@
 ## Faberon configuration
 
-Faberon keeps its settings in one config file, written by the setup wizard.
+Faberon keeps its settings in one config file, written by the setup wizard:
 
 ```bash
 faberon init
 ```
 
-The wizard generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account. It also writes a default command allowlist (see below).  It requires a running Postgres as it creates the `faberon` database. It also writes `~/.config/faberon/config.toml` with mode `0600`. If you want to change the location of this file, you can set an env var `FABERON_CONFIG`.
+The wizard:
 
-Re-run `faberon init` after every upgrade to keep the configuration up-to-date. It creates the `faberon` database when it is missing and migrates its schema to this Faberon version when needed, keeping the data.
+- generates the API token
+- asks for the LLM model and the experiment repo root
+- asks for the account when on a Slurm cluster
+- writes a default command allowlist (see below)
+- creates the `faberon` database (requires a running Postgres)
+- writes `~/.config/faberon/config.toml` with mode `0600` (override the location with the `FABERON_CONFIG` env var)
 
-Note that the wizard does not prompt for every single setting, and sometimes records defaults. Edit the config file directly to change any value.
+**Re-run `faberon init` after every upgrade**: it creates the database when missing and migrates its schema to this Faberon version when needed, keeping the data.
+
+The wizard does not prompt for every default setting. Edit the config file directly to change any value.
 
 ### Settings
 
@@ -32,7 +39,10 @@ Note that the wizard does not prompt for every single setting, and sometimes rec
 
 ### Command allowlist
 
-The `[[command_allowlist]]` tables define what a plan's `command` may run, one table per program. Anything not listed is rejected; changes take effect on the next campaign creation, no restart needed.
+The `[[command_allowlist]]` tables define what a plan's `command` may run.
+
+- One table per program. Anything not listed is rejected.
+- Changes take effect on the next campaign creation, no restart needed.
 
 ```toml
 [[command_allowlist]]
@@ -55,7 +65,11 @@ inner_command = true
 
 The checking rules behind these keys (what counts as a flag, a positional, or a script, and the make and uv edge cases) live in [command-allowlist.md](command-allowlist.md).
 
-When `faberon init` writes the default tables it also records `command_allowlist_stamp`, a hash of the shipped defaults. When a later Faberon ships different defaults, `faberon serve` refuses to start until you run `faberon init` once: init prints the differences between your tables and the new defaults, offers to replace them with the current defaults if they match a shipped default set untouched (y/N), and stamps them as reviewed either way. `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
+Drift handling for the default tables:
+
+- `command_allowlist_stamp`: a hash of the shipped defaults, recorded when init writes the tables.
+- When a later Faberon ships different defaults, `faberon serve` refuses to start until `faberon init` has reviewed the table once: init prints the differences, offers to replace the table if it matches a shipped default set untouched (y/N), and stamps it as reviewed either way.
+- `faberon init --reset-allowlist` restores the shipped defaults at any time, whatever your tables contain.
 
 ### Container image
 
@@ -63,17 +77,19 @@ When `faberon init` writes the default tables it also records `command_allowlist
 faberon image build
 ```
 
-Run this instruction from anywhere; the reference [Containerfile.python](containerfiles/Containerfile.python) is resolved against the repo, not your cwd. It builds the job image from the reference file (the lighter default; edit it to your toolchain) with docker, podman, or enroot, converts it for the cluster, and writes `container_image` into the config. `faberon init` offers to run it for you; re-run it whenever the Containerfile changes.
+- Builds the job image from the reference [Containerfile.python](containerfiles/Containerfile.python) with docker, podman, or enroot; converts it for the cluster; writes `container_image` into the config.
+- `faberon init` offers to run it. Re-run it whenever the Containerfile changes.
+- One image per deployment: the union of the toolchains your campaigns use. For CUDA, build the bigger variant: `faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB). Per-campaign images are future work; see [future.md](design/future.md).
+- No image builder on the machine: the command prints a build-elsewhere recipe (see [internals.md](internals.md)).
 
-One image per deployment, carrying the union of the toolchains your campaigns use. The lighter Python image is the default; when you need CUDA, build the bigger union variant instead: `faberon image build --containerfile docs/containerfiles/Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB). Per-campaign images are future work; see [future.md](design/future.md).
+What a job sees inside the container:
 
-If the machine has no image builder, the command prints a build-elsewhere recipe; the moving parts are explained in [internals.md](internals.md).
+- No network.
+- A writable, disposable snapshot of the experiment's commit, never the live repo.
+- A committed `uv.lock` synced into the snapshot at submit (wheels only, no build code on the login node): every experiment runs exactly its locked packages. Change dependencies by committing a new lockfile.
+- Everything else belongs in the image (toolchain) or, for large slow-changing data, in the plan's `readonly_mounts` under a `readonly_root`.
 
-Jobs inside the container run with no network, so everything the experiment needs at runtime must be installed at build time. Large, slow-changing data (datasets, weights) is better given to the plan as `readonly_mounts` under a `readonly_root`.
-
-The job never sees the live repo either. It runs in a writable, disposable snapshot of the experiment's commit, so its writes cannot reach the real tree and no `.git` hook can be planted for the campaign loop's own commits.
-
-For the full build routes, rebuild procedure, and container troubleshooting, see [internals.md](internals.md).
+Full build routes, rebuild procedure, dependency sync details, and container troubleshooting: [internals.md](internals.md).
 
 ### Provider keys
 
@@ -84,7 +100,7 @@ An `[env]` table in the config file holds credentials for your LLM provider. `fa
 OPENROUTER_API_KEY = "<key>"
 ```
 
-or 
+or
 
 ```toml
 [env]
@@ -92,13 +108,8 @@ OPENAI_BASE_URL = "<url>"
 OPENAI_API_KEY = "<key>"
 ```
 
-If you're using a different provider, you can add the variables needed by hand.
-
-These env vars can be overridden with values from the environment, e.g.:
-
-```bash
-OPENROUTER_API_KEY=<other-key> faberon serve
-```
+- Other providers: add the variables by hand.
+- Values from the environment override the file: `OPENROUTER_API_KEY=<other-key> faberon serve`
 
 ## Optional deployment knobs
 
