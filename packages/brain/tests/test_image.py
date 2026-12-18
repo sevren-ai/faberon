@@ -20,6 +20,7 @@ from faberon.image import (
     _get_builder,
     _get_default_containerfile,
     _get_image_python_version,
+    _get_python_version_path,
     _parse_containerfile,
     _render_no_builder_message,
     _write_file_hash,
@@ -219,6 +220,30 @@ def test_build_image_comparison(tmp_path, monkeypatch):
     build_image(containerfile, output)
     assert image_is_current(containerfile, output)
     assert not image_is_current(other, output)
+
+
+def test_build_image_invalidates_python_cache(tmp_path, monkeypatch):
+    """A rebuild drops the cached interpreter probe: the image changed."""
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+    output = tmp_path / "out" / "img.sqsh"
+    monkeypatch.setattr(
+        "faberon.image._get_builder", lambda: (["podman"], "podman", {})
+    )
+    monkeypatch.setattr("faberon.image.shutil.which", lambda cmd: "/usr/bin/enroot")
+
+    def fake_run(args, **kwargs):
+        if args[:2] == ["enroot", "import"]:
+            Path(args[args.index("-o") + 1]).touch()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
+    output.parent.mkdir(parents=True)
+    output.touch()
+    _get_python_version_path(output).write_text("3.12\n")
+
+    build_image(containerfile, output)
+    assert not _get_python_version_path(output).exists()
 
 
 def test_image_python_probed(tmp_path, monkeypatch):

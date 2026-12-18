@@ -343,14 +343,20 @@ def build_image(containerfile: Path, output: Path) -> None:
             Path(tmp).unlink(missing_ok=True)
             raise
     _write_file_hash(containerfile, output)
+    _get_python_version_path(output).unlink(missing_ok=True)
 
 
 _VERSION_PROBE = "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"
 
 
+def _get_python_version_path(image: Path) -> Path:
+    """The file caching the image's probed Python version."""
+    return image.with_name(image.name + ".python-version")
+
+
 def _get_image_python_version(image: Path, job_python: str, env: dict[str, str]) -> str:
     """The image's Python major.minor, probed once and cached next to the image."""
-    version_file = image.with_name(image.name + ".python-version")
+    version_file = _get_python_version_path(image)
     if version_file.is_file():
         return version_file.read_text().strip()
     result = subprocess.run(
