@@ -266,9 +266,6 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
     image = tmp_path / "img.sqsh"
     image.touch()
     executor = SlurmExecutor("minerva", container_image=str(image))
-    monkeypatch.setattr(
-        "faberon.executor.slurm.image_mod.check_job_interpreter", lambda *a: None
-    )
     real_run = subprocess.run
     calls: list[list[str]] = []
 
@@ -307,9 +304,6 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     image = tmp_path / "img.sqsh"
     image.touch()
     executor = SlurmExecutor("minerva", container_image=str(image))
-    monkeypatch.setattr(
-        "faberon.executor.slurm.image_mod.check_job_interpreter", lambda *a: None
-    )
     monkeypatch.setattr(config, "env_table", lambda: {"OPENROUTER_API_KEY": "x"})
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("KEEP_ME", "1")
@@ -364,6 +358,12 @@ def test_cleanup(tmp_path):
 def test_submit_interpreter_mismatch(tmp_path, monkeypatch):
     """A mismatched login-node interpreter fails the submit before sbatch."""
     repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "t"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
+    )
+    (repo / "uv.lock").write_text("version = 1\n")
+    _git(repo, "add", "pyproject.toml", "uv.lock")
+    _git(repo, "commit", "-m", "deps")
     sha = _git(repo, "rev-parse", "HEAD")
     image = tmp_path / "img.sqsh"
     image.touch()
@@ -396,6 +396,40 @@ def test_submit_interpreter_mismatch(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="3.14 on the login node"):
         executor.submit(request)
     assert "sbatch" not in [c[0] for c in calls]
+
+
+def test_submit_no_uv_lock(tmp_path, monkeypatch):
+    """A make/cargo campaign (no uv.lock) never probes the image's Python."""
+    repo = make_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor("minerva", container_image=str(image))
+
+    def _explode(*a):
+        raise AssertionError("check_job_interpreter must not run")
+
+    monkeypatch.setattr(
+        "faberon.executor.slurm.image_mod.check_job_interpreter", _explode
+    )
+    real_run = subprocess.run
+
+    def fake_run(args, **kwargs):
+        if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
+            stdout = "424242\n" if args[0] == "sbatch" else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    request = SubmitRequest(
+        argv=["make", "test"],
+        submission_key="k1",
+        walltime=10,
+        output_path=str(repo / ".faberon" / "k1.out"),
+        cwd=str(repo),
+        sha=sha,
+    )
+    assert executor.submit(request).job_id == "424242"
 
 
 @pytest.mark.parametrize(
