@@ -66,7 +66,7 @@ Rebuilds are the same command; the export renames atomically onto the image path
 
 #### Troubleshoot a failed job
 
-Read the job log first: `{repo}/.faberon/scratch/<key>/<key>-<jobid>.out` (host-side, outside the container; metric parsing reads the same file). Then match the symptom:
+Read the job log first: `{repo}/.faberon/<key>.out` (host-side, outside the container; metric parsing reads the same file). Then match the symptom:
 
 | Symptom | Meaning |
 |---|---|
