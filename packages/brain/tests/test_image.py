@@ -5,6 +5,7 @@ subprocess); these cover the enroot builder, which reproduces a
 Containerfile's FROM/RUN with create/start/export alone.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,9 @@ from faberon.image import (
     _get_default_containerfile,
     _parse_containerfile,
     _render_no_builder_message,
+    _write_file_hash,
     build_image,
+    image_is_current,
     resolve_containerfile,
 )
 
@@ -114,6 +117,43 @@ def test_resolve_containerfile_by_path(tmp_path):
     assert (
         resolve_containerfile("./Containerfile.python") == _get_default_containerfile()
     )
+
+
+def test_image_is_current(tmp_path):
+    """Current requires the image and checks content, not timestamps"""
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+    output = tmp_path / "img.sqsh"
+
+    assert not image_is_current(containerfile, output)  # no image
+    output.touch()
+    assert not image_is_current(containerfile, output)  # no provenance
+    _write_file_hash(containerfile, output)
+    # Content, not timestamps: an older mtime changes nothing.
+    os.utime(containerfile, (0, 0))
+    assert image_is_current(containerfile, output)
+
+
+def test_build_image_comparison(tmp_path, monkeypatch):
+    """After a build, a re-run skips the same file and rebuilds a different one."""
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text("FROM ubuntu:24.04\n")
+    other = tmp_path / "Other"
+    other.write_text("FROM alpine:3\n")
+    output = tmp_path / "out" / "img.sqsh"
+    monkeypatch.setattr(
+        "faberon.image._get_builder", lambda: (["podman"], "podman", {})
+    )
+
+    def fake_run(args, **kwargs):
+        if args[:2] == ["enroot", "import"]:
+            Path(args[args.index("-o") + 1]).touch()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
+    build_image(containerfile, output)
+    assert image_is_current(containerfile, output)
+    assert not image_is_current(other, output)
 
 
 def test_as_uri():

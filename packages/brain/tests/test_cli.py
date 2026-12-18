@@ -391,6 +391,7 @@ def test_image_build_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
     def fake_build(containerfile, output):
         output.touch()
+        image_mod._write_file_hash(containerfile, output)
 
     monkeypatch.setattr(image_mod, "build_image", fake_build)
     monkeypatch.setattr(cli.config, "DEFAULT_CONTAINER_IMAGE", str(output))

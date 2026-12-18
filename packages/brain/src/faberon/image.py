@@ -10,6 +10,7 @@ running daemon, rootless docker on the session socket, podman, and the
 enroot cycle (create/start/export, user-space, no daemon at all).
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -227,9 +228,29 @@ def _enroot_build(containerfile: Path, output: Path, env: dict[str, str]) -> Non
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _get_hash_path(output: Path) -> Path:
+    """The file recording which Containerfile built the image."""
+    return output.with_name(output.name + ".containerfile.sha256")
+
+
+def _hash_file(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def _write_file_hash(containerfile: Path, output: Path) -> None:
+    """Record the Containerfile's hash next to the image it just built."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    _get_hash_path(output).write_text(_hash_file(containerfile))
+
+
 def image_is_current(containerfile: Path, output: Path) -> bool:
-    """The squashfs exists and is newer than the image definition."""
-    return output.is_file() and output.stat().st_mtime >= containerfile.stat().st_mtime
+    """The squashfs exists and was built from this exact Containerfile."""
+    if not output.is_file():
+        return False
+    recorded = _get_hash_path(output)
+    if not recorded.is_file():
+        return False
+    return recorded.read_text() == _hash_file(containerfile)
 
 
 def build_image(containerfile: Path, output: Path) -> None:
@@ -249,40 +270,41 @@ def build_image(containerfile: Path, output: Path) -> None:
     if scheme == "enroot":
         # No daemon anywhere: import, writable container, RUN, export.
         _enroot_build(containerfile, output, env)
-        return
-    build = subprocess.run(
-        [
-            *builder,
-            "build",
-            "-t",
-            _IMAGE_TAG,
-            "-f",
-            str(containerfile),
-            str(containerfile.parent),
-        ],
-        env=env,
-    )
-    if build.returncode != 0:
-        raise ImageBuildError(f"{builder[0]} build failed (see its output above)")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    # Import to a temp name, then rename: a job submitted mid-rebuild must
-    # never see a missing or partial image on the shared filesystem.
-    fd, tmp = tempfile.mkstemp(dir=output.parent, prefix=".image-", suffix=".tmp")
-    os.close(fd)
-    # enroot import -o refuses to overwrite an existing file; the unique name
-    # is reserved, the placeholder is not needed.
-    Path(tmp).unlink()
-    try:
-        result = subprocess.run(
-            ["enroot", "import", "-o", tmp, f"{scheme}://{_IMAGE_TAG}"],
+    else:
+        build = subprocess.run(
+            [
+                *builder,
+                "build",
+                "-t",
+                _IMAGE_TAG,
+                "-f",
+                str(containerfile),
+                str(containerfile.parent),
+            ],
             env=env,
         )
-        if result.returncode != 0:
-            raise ImageBuildError("enroot import failed (see its output above)")
-        os.replace(tmp, output)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+        if build.returncode != 0:
+            raise ImageBuildError(f"{builder[0]} build failed (see its output above)")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # Import to a temp name, then rename: a job submitted mid-rebuild must
+        # never see a missing or partial image on the shared filesystem.
+        fd, tmp = tempfile.mkstemp(dir=output.parent, prefix=".image-", suffix=".tmp")
+        os.close(fd)
+        # enroot import -o refuses to overwrite an existing file; the unique name
+        # is reserved, the placeholder is not needed.
+        Path(tmp).unlink()
+        try:
+            result = subprocess.run(
+                ["enroot", "import", "-o", tmp, f"{scheme}://{_IMAGE_TAG}"],
+                env=env,
+            )
+            if result.returncode != 0:
+                raise ImageBuildError("enroot import failed (see its output above)")
+            os.replace(tmp, output)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    _write_file_hash(containerfile, output)
 
 
 def register_in_config(output: Path) -> bool:
