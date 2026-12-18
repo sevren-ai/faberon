@@ -147,6 +147,7 @@ def test_build_image_comparison(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "faberon.image._get_builder", lambda: (["podman"], "podman", {})
     )
+    monkeypatch.setattr("faberon.image.shutil.which", lambda cmd: "/usr/bin/enroot")
 
     def fake_run(args, **kwargs):
         if args[:2] == ["enroot", "import"]:
@@ -352,6 +353,25 @@ def test_builder_falls_back_to_enroot(monkeypatch: pytest.MonkeyPatch):
     assert scheme == "enroot"
     assert argv == ["/usr/bin/enroot"]
     assert extra == {}
+
+
+def test_build_image_needs_enroot(tmp_path, monkeypatch):
+    """A docker/podman build needs enroot for the import: checked before building."""
+    monkeypatch.setattr(
+        "faberon.image._get_builder", lambda: (["podman"], "podman", {})
+    )
+    monkeypatch.setattr("faberon.image.shutil.which", lambda cmd: None)
+    calls: list[list[str]] = []
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("faberon.image.subprocess.run", fake_run)
+
+    with pytest.raises(ImageBuildError, match="enroot"):
+        build_image(_containerfile(tmp_path), tmp_path / "out.sqsh")
+    assert calls == []  # the long build never started
 
 
 def test_build_image_uses_enroot_when_no_docker(

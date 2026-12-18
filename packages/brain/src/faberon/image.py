@@ -271,6 +271,14 @@ def build_image(containerfile: Path, output: Path) -> None:
         # No daemon anywhere: import, writable container, RUN, export.
         _enroot_build(containerfile, output, env)
     else:
+        # The squashfs import after the build needs enroot
+        if shutil.which("enroot") is None:
+            raise ImageBuildError(
+                f"no enroot on this machine: the squashfs import after the "
+                f"{builder[0]} build needs it. Install enroot "
+                "(docs/install.md) or build with the enroot backend, which "
+                "needs no docker or podman."
+            )
         build = subprocess.run(
             [
                 *builder,
