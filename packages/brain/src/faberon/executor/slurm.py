@@ -71,6 +71,7 @@ def _render_script(
     command: Sequence[str],
     *,
     drop_network: bool = False,
+    home: str | None = None,
     uv_cache_dir: str | None = None,
     uv_python: str | None = None,
     cwd: str | None = None,
@@ -78,6 +79,8 @@ def _render_script(
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
+    if home is not None:
+        script += f"export HOME={shlex.quote(home)}\n"
     if uv_cache_dir is not None:
         script += f"export UV_CACHE_DIR={shlex.quote(uv_cache_dir)}\n"
     if uv_python is not None:
@@ -125,6 +128,7 @@ def _render_sbatch(
     output: str | None = None,
     gpus: int = 1,
     time_limit: int,
+    home: str | None = None,
     container: ContainerSpec | None = None,
 ) -> list[str]:
     args = [
@@ -145,6 +149,7 @@ def _render_sbatch(
     script = _render_script(
         command,
         drop_network=drop_network,
+        home=home if container is not None else None,
         uv_cache_dir=uv_cache_dir,
         uv_python=config.job_python() if container is not None else None,
         cwd=cwd if container is not None else None,
@@ -295,6 +300,7 @@ class SlurmExecutor:
                 output=request.output_path,
                 gpus=gpus,
                 time_limit=walltime,
+                home=env.get("HOME"),
                 container=container,
             ),
             capture_output=True,

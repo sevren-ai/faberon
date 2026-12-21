@@ -51,15 +51,17 @@ def test_render_script_drop_network():
 
 
 def test_render_script_uv_cache():
-    """Offline jobs get a writable cache and the dependency-sync interpreter."""
+    """Offline jobs get host-relative caches and the sync interpreter."""
     script = _render_script(
         ["uv", "run", "train.py"],
         drop_network=True,
+        home="/home/test user",
         uv_cache_dir="/s/k1/.uv-cache",
         uv_python="/usr/bin/python3",
     )
     assert script == (
         "#!/bin/sh\nset -eu\n"
+        "export HOME='/home/test user'\n"
         "export UV_CACHE_DIR=/s/k1/.uv-cache\n"
         "export UV_PYTHON=/usr/bin/python3\n"
         "export UV_PYTHON_DOWNLOADS=never\n"
@@ -137,12 +139,14 @@ def test_render_sbatch_with_container():
         ["python", "train.py"],
         cwd="/s/k1",
         time_limit=60,
+        home="/home/tester",
         container=spec,
     )
     assert args[-2] == "--wrap"
     assert args[-1] == _render_script(
         ["python", "train.py"],
         drop_network=True,
+        home="/home/tester",
         uv_cache_dir="/s/k1/.uv-cache",
         uv_python=config.job_python(),
         cwd="/s/k1",
@@ -301,6 +305,8 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
         return real_run(args, **kwargs)
 
     monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    monkeypatch.setenv("HOME", "/home/tester")
+
     request = SubmitRequest(
         argv=["uv", "run", "--frozen", "train.py"],
         submission_key="k1",
@@ -316,6 +322,7 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
     assert f"--chdir={repo}" in sbatch
     script = sbatch[sbatch.index("--wrap") + 1]
     scratch = repo / ".faberon" / "scratch" / "k1"
+    assert "export HOME=/home/tester" in script
     assert f"export UV_CACHE_DIR={scratch}/.uv-cache" in script
     assert f"export UV_PYTHON={config.job_python()}" in script
     assert "export UV_PYTHON_DOWNLOADS=never" in script
