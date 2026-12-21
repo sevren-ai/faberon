@@ -298,7 +298,7 @@ def test_submit_uv_cache(tmp_path, monkeypatch):
 
 
 def test_submit_scrubs_env(tmp_path, monkeypatch):
-    """The job environment never carries the config's [env] credentials."""
+    """Dependency sync and jobs never carry the config's [env] credentials."""
     repo = make_repo(tmp_path)
     sha = _git(repo, "rev-parse", "HEAD")
     image = tmp_path / "img.sqsh"
@@ -307,13 +307,18 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "env_table", lambda: {"OPENROUTER_API_KEY": "x"})
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("KEEP_ME", "1")
+    sync_envs: list[dict] = []
+    monkeypatch.setattr(
+        "faberon.executor.slurm.image_mod.sync_in_image",
+        lambda snapshot, repo, image, env: sync_envs.append(env),
+    )
     real_run = subprocess.run
-    envs: list[dict] = []
+    job_envs: list[dict] = []
 
     def fake_run(args, **kwargs):
         if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
             if args[0] == "sbatch":
-                envs.append(kwargs["env"])
+                job_envs.append(kwargs["env"])
             stdout = "424242\n" if args[0] == "sbatch" else ""
             return subprocess.CompletedProcess(args, 0, stdout, "")
         # git/tar for the snapshot export run for real.
@@ -330,10 +335,12 @@ def test_submit_scrubs_env(tmp_path, monkeypatch):
     )
     executor.submit(request)
 
-    env = envs[-1]
-    assert "OPENROUTER_API_KEY" not in env
-    assert env["KEEP_ME"] == "1"
-    assert env["NVIDIA_VISIBLE_DEVICES"] == "all"
+    assert len(sync_envs) == 1
+    assert len(job_envs) == 1
+    for env in sync_envs + job_envs:
+        assert "OPENROUTER_API_KEY" not in env
+        assert env["KEEP_ME"] == "1"
+    assert job_envs[0]["NVIDIA_VISIBLE_DEVICES"] == "all"
 
 
 def test_cleanup(tmp_path):

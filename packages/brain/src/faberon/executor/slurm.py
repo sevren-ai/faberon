@@ -253,9 +253,15 @@ class SlurmExecutor:
         snapshot = export_snapshot(
             Path(request.cwd), request.sha, request.submission_key
         )
+        # Scrub the provider keys in [env]
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in config.env_table()
+        }
         # A uv.lock repo gets its environment synced inside the job image
         image_mod.sync_in_image(
-            snapshot, Path(request.cwd), Path(self._container_image), dict(os.environ)
+            snapshot, Path(request.cwd), Path(self._container_image), env
         )
         container = ContainerSpec(
             image=self._container_image,
@@ -264,12 +270,6 @@ class SlurmExecutor:
             scratch=str(scratch),
             readonly_mounts=tuple(request.readonly_mounts),
         )
-        # Scrub the provider keys in [env]
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in config.env_table()
-        }
         if gpus > 0:
             # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
             # submission environment, so the value must be present there.
