@@ -10,7 +10,7 @@ The wizard:
 
 - generates the API token
 - asks for the LLM model and the experiment repo root
-- asks for the account when on a Slurm cluster
+- asks for the account and an optional read-only data root when on a Slurm cluster
 - writes a default command allowlist (see below)
 - creates the `faberon` database (requires a running Postgres)
 - writes `~/.config/faberon/config.toml` with mode `0600` providing read/write access only to the owning account. Override the file location with the `FABERON_CONFIG` env var.

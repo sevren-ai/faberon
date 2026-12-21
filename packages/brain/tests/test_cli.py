@@ -555,7 +555,7 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.sbatch
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """With sbatch present, init defaults to Slurm and asks for the account."""
+    """Slurm init validates and records the optional read-only data root."""
     from faberon import image as image_mod
 
     config_file = _init_env(tmp_path, monkeypatch)
@@ -570,16 +570,22 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(image_mod, "build_image", no_build)
     # Postgres URL (default), model, executor (default: slurm), account,
-    # GPUs (default), repo root (default).
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n")
+    # GPUs (default), data root (invalid then valid), repo root, image offer.
+    result = runner.invoke(
+        cli.app,
+        ["init"],
+        input=(f"\ntest-model\n\nacct01\n\n{tmp_path}/missing\n{tmp_path}\n\n\n"),
+    )
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "slurm"
     assert data["slurm_account"] == "acct01"
     assert data["slurm_gpus"] == 1
+    assert data["readonly_root"] == str(tmp_path)
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
     assert "env" not in data
+    assert "does not exist" in result.output
     assert "lighter Python" in result.output
     assert "Containerfile.python-cuda" in result.output
 
@@ -598,8 +604,8 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
         out.touch()
 
     monkeypatch.setattr(image_mod, "build_image", fake_build)
-    # Same prompts as test_init_slurm; the offer is accepted with the default yes.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n")
+    # Empty data root; the image offer is accepted with the default yes.
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n\n")
     assert result.exit_code == 0
     assert "image ready" in result.output
     assert "lighter Python" in result.output

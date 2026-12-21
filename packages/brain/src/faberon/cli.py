@@ -599,9 +599,23 @@ def init(
         values["slurm_gpus"] = _ask(
             "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
         )
+        while True:
+            data_root_input = _ask(
+                "Read-only data root (optional; datasets and caches)",
+                default=existing.get("readonly_root") or "",
+            )
+            if not data_root_input:
+                values.pop("readonly_root", None)
+                break
+            data_root = Path(data_root_input).expanduser().resolve()
+            if data_root.is_dir():
+                values["readonly_root"] = str(data_root)
+                break
+            echo(f"{data_root} does not exist; enter an existing directory")
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+        values.pop("readonly_root", None)
 
     while True:
         root_input = _ask(
