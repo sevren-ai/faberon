@@ -13,7 +13,7 @@ The wizard:
 - asks for the account when on a Slurm cluster
 - writes a default command allowlist (see below)
 - creates the `faberon` database (requires a running Postgres)
-- writes `~/.config/faberon/config.toml` with mode `0600` (override the location with the `FABERON_CONFIG` env var)
+- writes `~/.config/faberon/config.toml` with mode `0600` providing read/write access only to the owning account. Override the file location with the `FABERON_CONFIG` env var.
 
 **Re-run `faberon init` after every upgrade**: it creates the database when missing and migrates its schema to this Faberon version when needed, keeping the data.
 
