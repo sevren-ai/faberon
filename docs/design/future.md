@@ -24,6 +24,8 @@ The container is unconditional: a Slurm cluster without a container plugin canno
 The deployment image is one per Faberon server today (`container_image`), built from a Containerfile packaged with the brain (`Containerfile.python` by default; `Containerfile.python-cuda` adds the CUDA toolkit for mixed campaigns).
 
 - **Per-campaign container images.** A plan field selecting from an operator allowlist of approved images, validated at campaign creation with the same shape as `readonly_root` and the planned `allowed_programs`. Promote when one union image stops scaling: many toolchains, gigabytes of image that most campaigns never use. The packaged Containerfiles are the seed for the allowlist. v0.4.0.md names this out of scope for the security release.
+- **Image inspection and selection UX.** `faberon image show` could report the configured path, source Containerfile and hash, current/stale status, and CUDA capability. Init could report an existing image and offer an explicit CPU/CUDA build choice instead of only discussing the image when none exists.
+- [ ] Infrastructure failure classification: interpreter, mount, image, and toolchain failures pause the campaign with an actionable error. They never count as discarded experiments, consume the experiment cap, or trigger another LLM proposal.
 
 ## Chat topology
 
@@ -37,6 +39,7 @@ Default is Pi on the login node next to the brain (see [design.md](design.md)).
 
 ## Observability
 
+- **Direct run-log access.** A CLI command could locate a job log by campaign and experiment. `show` and failure events could include the log path so debugging does not require searching `.faberon/*.out`.
 - **LLM call tracing via Langfuse.** It could fit as an *addition* alongside Postgres once the agent chassis (Pydantic AI) is in the loop, for tracing the drafter's and judge's LLM calls (token cost, prompt versions, eval scores). Pydantic AI has Langfuse integration. Caveat: Langfuse is either SaaS (needs login-node egress, which is unverified, see [roadmap.md](roadmap.md)) or self-hosted (another service to operate), both of which cut against the minimal-infra, self-hosted-per-deployment stance in [design.md](design.md).
 
 ## Collaboration and tenancy
@@ -53,6 +56,7 @@ Default is Pi on the login node next to the brain (see [design.md](design.md)).
 
 ## Research loop extensions
 
+- **Drafter cache and mount discovery.** The drafter could inspect the experiment repo, identify required external caches, propose campaign-specific `readonly_mounts`, and validate required files and Hugging Face revisions before campaign creation.
 - **Frontier exploration: several live branches per campaign.** The v0.2.0 loop keeps a single best: after every round there is one head to build on. The alternative is to keep several branch tips alive and continue experimenting on each reasonable branch, rather than picking a single winner every round. Each run is then judged against its own branch's parent, not against one global best. The ledger's sha and parent sha per experiment already record a tree, and the worktrees planned for v0.5.0 supply the checkout mechanics. Promotion point: the v0.5.0 design review; its open questions are in [roadmap.md](roadmap.md).
 - Containerized code-writing worker (for example OpenHands SDK) once the agent authors enough experiment code to need containment.
 - **Speculative proposal during the wait.** The campaign loop is sequential: propose, submit, poll until the job finishes, judge, propose again. While experiment N runs, the proposer could already design N+1 from N's in-flight commit and cache it. A keep verdict makes the cached proposal the next candidate; a discard throws it away. The ledger only records a proposal once it is committed and run, so speculation itself stays invisible. Promotion point: the v0.5.0 design review, alongside frontier exploration, since both depend on worktrees and both answer what the proposer does while the cluster is busy. Concurrent experiments may absorb most of the win, which argues for settling this after the queue lands.
