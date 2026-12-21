@@ -82,6 +82,7 @@ faberon image build
 - `faberon init` offers to run it. Re-run it whenever the Containerfile changes.
 - One image per deployment: the union of the toolchains your campaigns use.
 - For CUDA, build the bigger variant: `faberon image build --containerfile Containerfile.python-cuda` (CUDA toolkit plus Python and uv, a few GB; check your driver against [the file's header](../packages/brain/src/faberon/containerfiles/Containerfile.python-cuda) first).
+- No image builder on the machine: the command prints a build-elsewhere recipe (see [internals.md](internals.md)).
 - Custom toolchain or additional system packages: copy `Containerfile.python` for CPU-only jobs, or `Containerfile.python-cuda` when your jobs need CUDA. Edit the copy and build it with `faberon image build --containerfile <path>`.
 
 For example, copy your chosen file to `Containerfile.custom` and append the system packages your experiments need:
@@ -99,8 +100,6 @@ faberon image build --containerfile ./Containerfile.custom
 ```
 
 Keep custom files to `FROM`/`RUN` when the login node must build them with the enroot backend. Other instructions need docker or podman.
-
-- No image builder on the machine: the command prints a build-elsewhere recipe (see [internals.md](internals.md)).
 
 What a job sees inside the container:
 
