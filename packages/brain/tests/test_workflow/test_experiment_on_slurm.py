@@ -175,12 +175,13 @@ def test_uv_run_slurm(dbos, tmp_path, container_image):
 
     Submit syncs the locked dependency into the snapshot; the job imports it
     with no network and no home mounted, from the snapshot as its working
-    directory.
+    directory. A different .python-version cannot trigger a download.
     """
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "exp"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
         'dependencies = ["packaging>=23"]\n'
     )
+    (tmp_path / ".python-version").write_text("3.10\n")
     (tmp_path / "train.py").write_text(
         "from packaging.version import Version\n"
         'assert Version("1.10") > Version("1.9"), "dependency not importable"\n'

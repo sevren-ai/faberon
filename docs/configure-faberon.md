@@ -107,6 +107,7 @@ What a job sees inside the container:
 - Not your provider keys: the config `[env]` credentials are scrubbed from the job environment.
 - A writable, disposable snapshot of the experiment's commit, never the live repo.
 - A committed `uv.lock` synced into the snapshot at submit (wheels only, no build code on the login node): every experiment runs exactly its locked packages. Change dependencies by committing a new lockfile.
+- `uv run` uses the configured `job_python` used for that sync. Interpreter downloads are disabled, including when the repo has a `.python-version` file.
 - Everything else belongs in the image (toolchain) or, for large slow-changing data, in the plan's `readonly_mounts` under a `readonly_root`.
 
 Full build routes, rebuild procedure, dependency sync details, and container troubleshooting: [internals.md](internals.md).

@@ -70,7 +70,10 @@ def _run_in_job_env(
     scratch = repo / ".faberon" / "scratch" / key
     scratch.mkdir(parents=True)
     script = _render_script(
-        argv, drop_network=True, uv_cache_dir=str(scratch / ".uv-cache")
+        argv,
+        drop_network=True,
+        uv_cache_dir=str(scratch / ".uv-cache"),
+        uv_python="/usr/bin/python3",
     )
     if not _has_network_namespace():
         # The network drop is unit-tested separately; it is not what these
@@ -86,7 +89,7 @@ def _run_in_job_env(
 
 
 def test_uv_plan_command_runs_in_the_job_environment(tmp_path):
-    """`uv run --frozen train.py` imports its locked dependency in the job env."""
+    """A .python-version file cannot trigger an interpreter download."""
     if shutil.which("uv") is None or not Path("/usr/bin/python3").exists():
         pytest.skip("the dependency sync needs uv and /usr/bin/python3")
     repo = make_repo(tmp_path)
@@ -97,6 +100,7 @@ def test_uv_plan_command_runs_in_the_job_environment(tmp_path):
         'print("val_bpb: 1.10")\n'
     )
     subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    (repo / ".python-version").write_text("3.99\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "deps")
 

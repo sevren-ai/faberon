@@ -72,6 +72,7 @@ def _render_script(
     *,
     drop_network: bool = False,
     uv_cache_dir: str | None = None,
+    uv_python: str | None = None,
     cwd: str | None = None,
 ) -> str:
     script = "#!/bin/sh\n"
@@ -79,6 +80,9 @@ def _render_script(
 
     if uv_cache_dir is not None:
         script += f"export UV_CACHE_DIR={shlex.quote(uv_cache_dir)}\n"
+    if uv_python is not None:
+        script += f"export UV_PYTHON={shlex.quote(uv_python)}\n"
+        script += "export UV_PYTHON_DOWNLOADS=never\n"
     if cwd is not None:
         script += f"cd {shlex.quote(cwd)}\n"
     quoted = " ".join(shlex.quote(a) for a in command)
@@ -142,6 +146,7 @@ def _render_sbatch(
         command,
         drop_network=drop_network,
         uv_cache_dir=uv_cache_dir,
+        uv_python=config.job_python() if container is not None else None,
         cwd=cwd if container is not None else None,
     )
     args += ["--wrap", script]

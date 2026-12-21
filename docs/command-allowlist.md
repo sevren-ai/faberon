@@ -26,7 +26,7 @@ With `allow_ddash` (default true), `--` ends checking and the rest goes to the c
 
 With `inner_command`, the rest of the command line is validated against this same allowlist: `uv run python3 train.py` is revalidated as `python3 train.py`. An inner name that is not an allowlisted program must be a repo script (`uv run train.py`). A bare name that is not a `.py` script is a PATH lookup and rejected: `uv run pytest` and `uv run tool.sh` resolve outside the repo, even when a file with that name exists locally. Use a `.py` script or an explicit path (`uv run ./tool`).
 
-For a uv project, the plan command is `uv run --frozen train.py`. `--frozen` pins the lockfile that submit synced into the job's snapshot, so the job never revalidates against the index (it has no network). For a repo with a `[build-system]` table, the command should be `uv run --no-sync train.py` instead.
+For a uv project, the plan command is `uv run --frozen train.py`. `--frozen` pins the lockfile that submit synced into the job's snapshot, so the job never revalidates against the index (it has no network). Faberon sets `UV_PYTHON` to the configured `job_python` and disables interpreter downloads, so a `.python-version` file cannot select a different interpreter or trigger a download. For a repo with a `[build-system]` table, the command should be `uv run --no-sync train.py` instead.
 
 ### What is always rejected
 
