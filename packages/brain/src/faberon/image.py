@@ -374,11 +374,11 @@ def sync_in_image(snapshot: Path, repo: Path, image: Path, env: dict[str, str]) 
                 "enroot",
                 "start",
                 "-w",
-                name,
                 "-m",
                 f"{snapshot}:{repo}",
                 "-m",
                 f"{cache}:{cache}",
+                name,
                 "sh",
                 "-c",
                 f"export UV_CACHE_DIR={shlex.quote(str(cache))}; "
