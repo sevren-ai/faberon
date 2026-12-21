@@ -148,7 +148,7 @@ Or from source:
 ```bash
 git clone https://github.com/sevren-ai/faberon
 cd faberon
-uv tool install packages/brain  # add --force when upgrading
+uv tool install packages/brain  # add --force --reinstall when upgrading
 ```
 
 `uv tool` puts the `faberon` command on your `PATH`, so it works from any shell, including a fresh `tmux` session. To upgrade later, see [Upgrading Faberon](troubleshooting.md#upgrading-faberon).
