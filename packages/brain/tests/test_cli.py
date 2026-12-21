@@ -599,7 +599,7 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(image_mod, "build_image", fake_build)
     # Same prompts as test_init_slurm; the offer is accepted with the default yes.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\nacct01\n\n\n\n")
     assert result.exit_code == 0
     assert "image ready" in result.output
     assert "lighter Python" in result.output

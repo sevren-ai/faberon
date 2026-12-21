@@ -254,7 +254,11 @@ def test_experiment_on_slurm(dbos, tmp_path, container_image):
             sha=sha,
         )
     )
-    assert judgment.judgment == "keep"
+    log = tmp_path / ".faberon" / f"{submission_key}.out"
+    log_text = log.read_text(errors="replace") if log.exists() else "<missing>"
+    assert judgment.judgment == "keep", (
+        f"result={judgment}\njob log ({log}):\n{log_text}"
+    )
 
     events = list(ledger.tail(campaign_id))
     ledger.close()

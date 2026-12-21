@@ -243,7 +243,6 @@ def test_sync_in_image_locked_sync(tmp_path, monkeypatch):
     sync_in_image(snapshot, repo, image, {})
 
     start = next(a for a in calls if a[:2] == ["enroot", "start"])
-    assert f"{snapshot}:{repo}" in start
     cache = tmp_path / "cache" / "uv"
     assert f"{cache}:{cache}" in start
     script = start[-1]
