@@ -164,9 +164,9 @@ def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
     The executor renders the pyxis flags and the unshare -n wrapper from
     the request alone: a git repo as cwd (the job sees a snapshot of its
     commit), a data dir as readonly_mounts. Distinct exit codes name the
-    failed property: 11 no GPU, 12 the live repo leaks (.git visible) or
-    the snapshot is not writable, 13 network reachable, 14 scratch not
-    writable, 15 data mount missing or writable.
+    failed property: 11 no GPU, 12 the live repo leaks (.git visible), the
+    working directory is wrong, or the snapshot is not writable, 13 network
+    reachable, 14 scratch not writable, 15 data mount missing or writable.
 
     The job log goes to tmp_path (the shared filesystem under cluster.sh)
     so a failure can show what the job said.
@@ -181,7 +181,8 @@ def test_pyxis_container_confinement(executor: SlurmExecutor, tmp_path):
     scratch = repo / ".faberon" / "scratch" / key
     inner = (
         "nvidia-smi -L | grep -q 'GPU 0' || exit 11; "
-        # The live repo must be absent; the snapshot must be writable.
+        # The container starts in the mounted snapshot, without the live repo.
+        f'test "$(pwd)" = {shlex.quote(str(repo))} || exit 12; '
         f"test ! -e {shlex.quote(str(repo))}/.git || exit 12; "
         f"touch {shlex.quote(str(repo))}/faberon-snapshot-check || exit 12; "
         "getent hosts example.com >/dev/null 2>&1 && exit 13; "

@@ -64,6 +64,22 @@ def test_render_script_uv_cache():
     )
 
 
+def test_render_script_cwd():
+    """Container scripts enter the mounted repo before running the command."""
+    script = _render_script(
+        ["python", "train.py"],
+        drop_network=True,
+        uv_cache_dir="/s/k1/.uv-cache",
+        cwd="/repo with space",
+    )
+    assert script == (
+        "#!/bin/sh\nset -eu\n"
+        "export UV_CACHE_DIR=/s/k1/.uv-cache\n"
+        "cd '/repo with space'\n"
+        "exec unshare -n python train.py\n"
+    )
+
+
 def test_render_container_args():
     """The pyxis flags are all rendered correctly."""
     spec = ContainerSpec(
@@ -122,7 +138,10 @@ def test_render_sbatch_with_container():
     )
     assert args[-2] == "--wrap"
     assert args[-1] == _render_script(
-        ["python", "train.py"], drop_network=True, uv_cache_dir="/s/k1/.uv-cache"
+        ["python", "train.py"],
+        drop_network=True,
+        uv_cache_dir="/s/k1/.uv-cache",
+        cwd="/s/k1",
     )
     assert args[1:7] == [
         "--parsable",

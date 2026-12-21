@@ -72,12 +72,15 @@ def _render_script(
     *,
     drop_network: bool = False,
     uv_cache_dir: str | None = None,
+    cwd: str | None = None,
 ) -> str:
     script = "#!/bin/sh\n"
     script += "set -eu\n"  # fail loudly & early
 
     if uv_cache_dir is not None:
         script += f"export UV_CACHE_DIR={shlex.quote(uv_cache_dir)}\n"
+    if cwd is not None:
+        script += f"cd {shlex.quote(cwd)}\n"
     quoted = " ".join(shlex.quote(a) for a in command)
     if drop_network:
         # Drop the job into an empty network namespace before its command runs.
@@ -136,7 +139,10 @@ def _render_sbatch(
         args += _render_container_args(container, gpus=gpus)
     uv_cache_dir = f"{container.scratch}/.uv-cache" if container is not None else None
     script = _render_script(
-        command, drop_network=drop_network, uv_cache_dir=uv_cache_dir
+        command,
+        drop_network=drop_network,
+        uv_cache_dir=uv_cache_dir,
+        cwd=cwd if container is not None else None,
     )
     args += ["--wrap", script]
     return args
