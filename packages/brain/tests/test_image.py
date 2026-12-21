@@ -157,6 +157,15 @@ def test_enroot_enroot_v4(monkeypatch):
     assert calls == []
 
 
+def test_cuda_containerfile_python():
+    """Triton has Python headers and the toolkit's unversioned linker stub."""
+    path = _get_default_containerfile().parent / "Containerfile.python-cuda"
+    text = path.read_text()
+    assert "python3-dev" in text
+    assert "/usr/local/cuda/lib64/stubs/libcuda.so" in text
+    assert '"/usr/lib/$(gcc -print-multiarch)/libcuda.so"' in text
+
+
 def test_containerfiles_build_inputs():
     """The base image and uv release archives have immutable references and hashes."""
     for path in _get_default_containerfile().parent.iterdir():

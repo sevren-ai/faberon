@@ -109,24 +109,37 @@ def cuda_image() -> str:
 
 @pytest.mark.cuda
 def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
-    """A CUDA experiment runs on Slurm: nvcc compiles a kernel-launching .cu
-    inside the union image, the kernel runs against the mounted driver, and
-    the metric judges keep."""
+    """nvcc and torch.compile both build and run code inside the CUDA image."""
     (tmp_path / "t.cu").write_text(
         "__global__ void k() {}\n"
         "int main() { k<<<1,1>>>(); cudaDeviceSynchronize();"
         " return (int)cudaGetLastError(); }\n"
     )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "cuda-test"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.10"\ndependencies = ["torch==2.9.1"]\n\n'
+        '[tool.uv.sources]\ntorch = [{ index = "pytorch-cu128" }]\n\n'
+        '[[tool.uv.index]]\nname = "pytorch-cu128"\n'
+        'url = "https://download.pytorch.org/whl/cu128"\nexplicit = true\n'
+    )
+    (tmp_path / "train.py").write_text(
+        "import torch\n"
+        "@torch.compile\n"
+        "def square(x):\n"
+        "    return x * x\n"
+        'assert square(torch.ones(1, device="cuda")).item() == 1\n'
+        'print("val_bpb: 1.0")\n'
+    )
+    subprocess.run(["uv", "lock"], cwd=tmp_path, check=True, capture_output=True)
     sha = _init_repo(tmp_path)
-    # -arch=native: compile for the GPU on the node that runs the job (H100).
-    # The repo path mounts a snapshot of this commit, so {tmp_path}/t.cu
-    # resolves inside the container; the snapshot is the writable cwd, so
-    # -o t lands there and dies with the job.
+    # -arch=native targets the GPU on the node that runs the job (H100).
+    # Both outputs stay in the disposable snapshot.
     command = Command(
         program="sh",
         args=[
             "-c",
-            f'nvcc -arch=native {tmp_path}/t.cu -o t && ./t && echo "val_bpb: 1.0"',
+            f"nvcc -arch=native {tmp_path}/t.cu -o t && ./t && "
+            "uv run --frozen train.py",
         ],
     )
     submission_key = f"cuda-{uuid.uuid4().hex}"
@@ -158,7 +171,11 @@ def test_cuda_experiment_on_slurm(dbos, tmp_path, cuda_image):
             gpus=1,
         )
     )
-    assert judgment.judgment == "keep"
+    log = tmp_path / ".faberon" / f"{submission_key}.out"
+    log_text = log.read_text(errors="replace") if log.exists() else "<missing>"
+    assert judgment.judgment == "keep", (
+        f"result={judgment}\njob log ({log}):\n{log_text}"
+    )
 
     events = list(ledger.tail(campaign_id))
     ledger.close()
