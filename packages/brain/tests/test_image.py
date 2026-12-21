@@ -28,6 +28,10 @@ from faberon.image import (
     sync_in_image,
 )
 
+_UV_URL = (
+    "https://github.com/astral-sh/uv/releases/download/0.13.13/"
+    "uv-x86_64-unknown-linux-gnu.tar.gz"
+)
 _REFERENCE = (
     "FROM ubuntu:24.04\n"
     "\n"
@@ -38,8 +42,9 @@ _REFERENCE = (
     "        python3-venv \\\n"
     "    && rm -rf /var/lib/apt/lists/*\n"
     "\n"
-    "RUN curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh \\\n"
-    "    && cp /root/.local/bin/uv /usr/local/bin/uv\n"
+    f"RUN curl -LsSf {_UV_URL} -o /tmp/uv.tar.gz \\\n"
+    "    && tar -xzf /tmp/uv.tar.gz -C /tmp \\\n"
+    "    && cp /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv\n"
 )
 
 
@@ -56,8 +61,9 @@ def test_parse_reference_containerfile(tmp_path):
     assert runs == [
         "apt-get update && apt-get install -y --no-install-recommends "
         "ca-certificates curl python3 python3-venv && rm -rf /var/lib/apt/lists/*",
-        "curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh "
-        "&& cp /root/.local/bin/uv /usr/local/bin/uv",
+        f"curl -LsSf {_UV_URL} -o /tmp/uv.tar.gz "
+        "&& tar -xzf /tmp/uv.tar.gz -C /tmp "
+        "&& cp /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv",
     ]
 
 
@@ -126,6 +132,8 @@ def test_packaged_containerfiles_enroot():
         from_image, runs = _parse_containerfile(path)
         assert from_image, path
         assert runs, path
+        for run in runs:
+            subprocess.run(["sh", "-n", "-c", run], check=True)
 
 
 def test_enroot_enroot_v4(monkeypatch):
@@ -150,13 +158,15 @@ def test_enroot_enroot_v4(monkeypatch):
 
 
 def test_containerfiles_build_inputs():
-    """The shipped Containerfiles pin every build input, so the image hash
-    covers them: the base image by digest, the uv installer by checksum."""
+    """The base image and uv release archives have immutable references and hashes."""
     for path in _get_default_containerfile().parent.iterdir():
         from_image, runs = _parse_containerfile(path)
         assert "@sha256:" in from_image, path
-        install = next(r for r in runs if "install.sh" in r)
+        install = next(r for r in runs if "releases/download/0.13.13" in r)
+        assert "https://astral.sh/uv/" not in install, path
+        assert "install.sh" not in install, path
         assert "sha256sum -c" in install, path
+        assert "x86_64" in install and "aarch64" in install, path
 
 
 def test_resolve_containerfile_by_name():
@@ -351,8 +361,8 @@ def test_enroot_build_sequence(tmp_path, monkeypatch: pytest.MonkeyPatch):
     starts = [a for a in recorder.argv if a[1] == "start"]
     assert all("--root" in a and "-w" in a for a in starts)
     assert "apt-get update" in starts[0][-1]
-    assert "curl -LsSf https://astral.sh/uv/0.13.13/install.sh | sh" in starts[1][-1]
-    assert "cp /root/.local/bin/uv /usr/local/bin/uv" in starts[1][-1]
+    assert "releases/download/0.13.13" in starts[1][-1]
+    assert "cp /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv" in starts[1][-1]
 
     # CUDA base images fire the NVIDIA hook via their baked env; the build
     # passes void to disable it on the login node (no nvidia-container-cli).
