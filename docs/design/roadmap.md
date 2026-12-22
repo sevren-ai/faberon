@@ -5,11 +5,10 @@
 **Current focus:**
 * v0.4.0 (security): [v0.4.0.md](v0.4.0.md).
 
-## Phases
+## Upcoming phases
 
 A version is a milestone release, not the whole roadmap. Each phase becomes its own version with its own design doc when its design review happens.
 
-- **v0.4.0: security.** Contain the three attack surfaces: LLM-written code (container sandboxing, static policy on proposals), API access (structured `command`, Unix socket auth), and local executor (resource limits, confined working directory, optional Docker container). See [v0.4.0.md](v0.4.0.md).
 - **v0.5.0: parallel, multi-file experiments.** A per-campaign concurrency limit, rolling submissions, isolated git worktrees, and multi-file proposals with scoped commits. The proposer chooses the root or any finished experiment as each parent. The ledger records outcomes and metrics without a keep/discard judgment. The published branch tracks the lowest measured metric independently of parent selection. See [v0.5.0.md](v0.5.0.md).
 - **v0.6.0: research strategy + quality.** Continuous speculative idea generation while jobs run, using a bounded durable candidate pool. Ideas may reference in-flight experiments. When capacity opens and admission allows it, the proposer selects an idea against the latest lineage and materializes its concrete code patch just in time; materialization still requires a finished parent. Also further tree-search policies, metric direction and richer definitions of best, free-text goals and LLM-as-judge, robust confidence measures, repeated-run aggregation, eval-suite non-regression, constraint-aware exploration, living notes, and free-text stop conditions.
 
