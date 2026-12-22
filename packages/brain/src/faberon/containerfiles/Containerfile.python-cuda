@@ -1,0 +1,50 @@
+# Union toolchain for mixed Python + CUDA campaigns: the CUDA toolkit is
+# baked in, Python and uv ride along. Bigger than Containerfile.python
+# (~3-5 GB), so it is opt-in: build with
+#   faberon image build --containerfile Containerfile.python-cuda
+#
+# The driver comes from the host via the NVIDIA hook at job runtime; the
+# toolkit (nvcc, headers, cudart) is baked in because jobs have no network.
+# Toolkit version must be <= the compute nodes' driver. Check with:
+#   srun --gres=gpu:1 nvidia-smi | grep "CUDA Version"
+# and pick a devel tag at or below it.
+#
+# glibc, not musl: the NVIDIA hook mounts host binaries such as
+# nvidia-smi into the container, and they need the glibc loader.
+# The digest pins the base image: the build hash covers every input,
+# so a silent upstream retag cannot change what jobs run.
+FROM nvidia/cuda:13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        python3 \
+        python3-dev \
+        python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# Triton needs Python.h and an unversioned libcuda for its host-side compiler.
+RUN ln -sf /usr/local/cuda/lib64/stubs/libcuda.so \
+    "/usr/lib/$(gcc -print-multiarch)/libcuda.so"
+
+# uv, the default runner for experiment commands. Use an immutable release
+# archive and pin its checksum.
+RUN case "$(uname -m)" in \
+        x86_64) \
+            uv_arch="x86_64"; \
+            uv_sha256="f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" \
+            ;; \
+        aarch64) \
+            uv_arch="aarch64"; \
+            uv_sha256="0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e" \
+            ;; \
+        *) \
+            echo "unsupported architecture: $(uname -m)" >&2; \
+            exit 1 \
+            ;; \
+    esac \
+    && curl -LsSf "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${uv_arch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
+    && echo "${uv_sha256}  /tmp/uv.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/uv.tar.gz -C /tmp \
+    && cp "/tmp/uv-${uv_arch}-unknown-linux-gnu/uv" /usr/local/bin/uv \
+    && rm -rf /tmp/uv.tar.gz "/tmp/uv-${uv_arch}-unknown-linux-gnu"

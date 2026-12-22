@@ -1,5 +1,6 @@
 """Durable experiment workflow: submit, poll, parse, judge, record."""
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -12,6 +13,8 @@ from ..schema.events import Actor, Event, EventType
 from ..schema.plan import Command
 from .models import ExperimentResult, ExperimentSetup
 from .tree import ensure_exclude
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_setup(setup: ExperimentSetup) -> ExperimentSetup:
@@ -44,7 +47,9 @@ class Runtime:
         submission_key: str,
         walltime: int,
         repo_path: str,
+        sha: str,
         gpus: int,
+        readonly_mounts: list[str],
     ) -> SubmitResult:
         """Start the job on the cluster. Idempotent on submission_key."""
         output_path = _get_job_log_path(repo_path, submission_key)
@@ -57,8 +62,15 @@ class Runtime:
             gpus=gpus,
             output_path=str(output_path),
             cwd=repo_path,
+            sha=sha,
+            readonly_mounts=readonly_mounts,
         )
         return self.executor.submit(request)
+
+    @DBOS.step()
+    def cleanup_snapshot_step(self, repo_path: str, submission_key: str) -> None:
+        """Drop the job's disposable snapshot and uv cache."""
+        self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
 
     @DBOS.step()
     def status_step(self, job_id: str) -> JobInfo:
@@ -111,8 +123,31 @@ class Runtime:
             setup.submission_key,
             setup.walltime,
             setup.repo_path,
+            setup.sha,
             setup.gpus,
+            setup.readonly_mounts,
         )
+        job_id = submitted.job_id
+        try:
+            return self._run_after_submit(setup, submitted)
+        except Exception:
+            self._cleanup_if_terminal(job_id, setup.repo_path, setup.submission_key)
+            raise
+
+    def _cleanup_if_terminal(
+        self, job_id: str, repo_path: str, submission_key: str
+    ) -> None:
+        """Best-effort cleanup on the error path; only when the job is terminal."""
+        try:
+            if self.executor.get_status(job_id).state.is_terminal:
+                self.executor.cleanup(cwd=repo_path, submission_key=submission_key)
+        except Exception:  # cleanup must never mask the original error
+            logger.warning("snapshot cleanup for %s skipped", submission_key)
+
+    def _run_after_submit(
+        self, setup: ExperimentSetup, submitted: SubmitResult
+    ) -> ExperimentResult:
+        """Record, poll, clean up, parse, judge, record: everything post-submit."""
         job_id = submitted.job_id
         self.record_event_step(
             Event(
@@ -133,6 +168,9 @@ class Runtime:
         while not info.state.is_terminal:
             DBOS.sleep(setup.poll_interval_seconds)
             info = self.status_step(job_id)
+
+        # The job is now terminal: clean up
+        self.cleanup_snapshot_step(setup.repo_path, setup.submission_key)
 
         metric_value: float | None = None
         if info.state == JobState.COMPLETED and info.exit_code == 0:
