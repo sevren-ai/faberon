@@ -8,24 +8,18 @@ import fcntl
 import json
 import logging
 import os
-import re
 import signal
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
-from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult
+from .protocol import JobInfo, JobState, SubmitRequest, SubmitResult, _sanitize_job_id
 
-_JOB_ID_SAFE = re.compile(r"[^A-Za-z0-9._-]")
 _WAIT_EXIT_TIMEOUT_S = 1.0
 _TERM_GRACE_S = 10.0
 
 logger = logging.getLogger(__name__)
-
-
-def _sanitize_job_id(job_id: str) -> str:
-    return _JOB_ID_SAFE.sub("_", job_id)
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -107,6 +101,9 @@ class LocalExecutor:
         if record is None:
             raise KeyError(job_id)
         return self._refresh(record)
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """No per-job resources to release; the registry record stays."""
 
     def cancel(self, job_id: str) -> None:
         record = _read_record(self._get_record_path(job_id))

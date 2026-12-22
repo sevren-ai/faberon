@@ -16,7 +16,7 @@ A version is a milestone release, not the whole roadmap. Each phase becomes its 
 
 Questions that affect near-term work. Broader deferred ideas belong in [future.md](future.md).
 
-- Compute-node to login-node HTTP egress: gates the epilog webhook planned for later operation work.
+- Compute-node HTTP egress, to the login node and to the internet (gates the epilog webhook and any opt-in job network).
 - Single-machine lifecycle mechanics: later operation work ships `faberon start` / `faberon stop` (background-by-default, foreground escape hatch) and Postgres bootstrap, one lifecycle for both processes. The open questions are mechanical: how `faberon start` detaches (double-fork vs. supervisor), where logs and pid records live (a state dir, following the local executor's on-disk pid pattern), and who restarts each process after a reboot (systemd units where the user controls them, `faberon start` ensuring Postgres otherwise). Until then the workstation runbook documents the manual `scripts/db/` scripts and the README's tmux/screen advice.
 - Executor-interface pressure: scheduler-specific knobs (`--partition`, QoS) must stay behind the executor interface now that two executors exist. The later executor design review decides what, if anything, enters the shared `SubmitRequest` vs. stays adapter config. `--time` walltime is already pulled forward to v0.2.0.
 - Constraint-aware exploration: constraint-driven search (e.g. edge models that must fit a size or memory budget) needs constraints distinct from the scored objective. Settles where the constraint lives in the plan and proposer context, and whether any constraint also needs a hard control-plane gate.

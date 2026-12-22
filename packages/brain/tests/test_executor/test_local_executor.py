@@ -39,6 +39,7 @@ def _request(command: str, key: str, *, walltime: int = 5) -> SubmitRequest:
         walltime=walltime,
         output_path=f"/tmp/faberon-test-{key}.out",
         cwd="/tmp",
+        sha="0" * 40,
     )
 
 
@@ -121,6 +122,7 @@ def test_log_file_is_owner_only(executor: LocalExecutor, tmp_path):
         walltime=5,
         output_path=str(out),
         cwd=str(tmp_path),
+        sha="0" * 40,
     )
     job_id = executor.submit(request).job_id
     _wait_terminal(executor, job_id)
@@ -153,6 +155,7 @@ def test_output_file(executor: LocalExecutor, tmp_path):
         walltime=5,
         output_path=str(out),
         cwd=str(tmp_path),
+        sha="0" * 40,
     )
     job_id = executor.submit(request).job_id
     assert job_id == key
@@ -172,6 +175,7 @@ def test_runs_in_cwd(executor: LocalExecutor, tmp_path):
         walltime=5,
         output_path=str(out),
         cwd=str(repo),
+        sha="0" * 40,
     )
     info = _wait_terminal(executor, executor.submit(request).job_id)
     assert info.state == JobState.COMPLETED

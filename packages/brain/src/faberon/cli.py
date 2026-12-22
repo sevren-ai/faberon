@@ -21,6 +21,8 @@ from sqlalchemy.exc import ArgumentError
 from typer import Argument, FileText, Option, echo
 
 from . import __version__, config
+from . import image as image_mod
+from .executor import slurm as slurm_mod
 from .ledger import SCHEMA_VERSION, NewerSchemaError, SchemaError, ensure_schema
 from .schema import Event, ResearchPlan
 
@@ -44,7 +46,7 @@ _PROMPTED_SETTINGS = [
 ]
 
 
-def _required_settings(executor_name: str | None) -> list[str]:
+def _get_required_settings(executor_name: str | None) -> list[str]:
     """Every key that should be in the config."""
     required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
     if executor_name == "slurm":
@@ -71,6 +73,8 @@ app = typer.Typer(
     help="Faberon: run autonomous ML research campaigns.",
     no_args_is_help=True,
 )
+image_app = typer.Typer(help="The Slurm job image.", no_args_is_help=True)
+app.add_typer(image_app, name="image")
 
 
 def _print_version(value: bool) -> None:
@@ -162,13 +166,33 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
-    required = _required_settings(name)
+    required = _get_required_settings(name)
     missing = [key for key in required if not settings.get(key)]
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
         raise typer.Exit(code=2)
     name = settings["executor"]
+    if name == "slurm":
+        image = Path(
+            settings.get("container_image") or config.DEFAULT_CONTAINER_IMAGE
+        ).expanduser()
+        if not image.is_file():
+            echo(f"no container image at {image}", err=True)
+            echo("build it with: faberon image build", err=True)
+            raise typer.Exit(code=2)
+        if not slurm_mod.pyxis_available():
+            echo(
+                "sbatch has no --container-image option: the Slurm container "
+                "plugin (pyxis) is not available",
+                err=True,
+            )
+            echo(
+                "a cluster without a container plugin cannot run campaigns; "
+                "use the local executor",
+                err=True,
+            )
+            raise typer.Exit(code=2)
     db_url = settings["database_url"]
     try:
         # Validate once at startup
@@ -531,7 +555,15 @@ def init(
             "to the [env] section in the config file"
         )
 
-    detected = "slurm" if shutil.which("sbatch") else "local"
+    has_sbatch = shutil.which("sbatch") is not None
+    has_pyxis = slurm_mod.pyxis_available() if has_sbatch else False
+    if has_sbatch and not has_pyxis:
+        notes.append(
+            "note: sbatch is on PATH but shows no --container-image option "
+            "(no pyxis plugin): the Slurm executor cannot run jobs here, "
+            "so the default is local"
+        )
+    detected = "slurm" if has_pyxis else "local"
     executor = _ask(
         "Executor (slurm or local)",
         default=existing.get("executor") or detected,
@@ -567,9 +599,23 @@ def init(
         values["slurm_gpus"] = _ask(
             "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
         )
+        while True:
+            data_root_input = _ask(
+                "Read-only data root (optional; datasets and caches)",
+                default=existing.get("readonly_root") or "",
+            )
+            if not data_root_input:
+                values.pop("readonly_root", None)
+                break
+            data_root = Path(data_root_input).expanduser().resolve()
+            if data_root.is_dir():
+                values["readonly_root"] = str(data_root)
+                break
+            echo(f"{data_root} does not exist; enter an existing directory")
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+        values.pop("readonly_root", None)
 
     while True:
         root_input = _ask(
@@ -583,7 +629,7 @@ def init(
     values["experiment_root"] = str(root)
 
     # The wizard must have set everything serve requires
-    missing = [key for key in _required_settings(executor) if not values.get(key)]
+    missing = [key for key in _get_required_settings(executor) if not values.get(key)]
     if missing:
         echo(f"internal error: init did not set {', '.join(missing)}", err=True)
         raise typer.Exit(code=2)
@@ -608,6 +654,33 @@ def init(
     echo()
     for note in notes:
         echo(note)
+
+    if executor == "slurm":
+        image_path = Path(config.container_image()).expanduser()
+        if not image_path.is_file():
+            echo(
+                "no container image yet; the default is the lighter Python "
+                "image (Containerfile.python)"
+            )
+            echo(
+                "for CUDA campaigns, build the union variant afterwards: "
+                "faberon image build --containerfile Containerfile.python-cuda"
+            )
+            if typer.confirm("Build the lighter Python image now?", default=True):
+                try:
+                    image_mod.build_image(
+                        image_mod._get_default_containerfile(), image_path
+                    )
+                except image_mod.ImageBuildError as exc:
+                    echo(str(exc), err=True)
+                else:
+                    image_mod.register_in_config()
+                    echo(f"image ready at {image_path}")
+            else:
+                echo(
+                    "build it later with: faberon image build "
+                    "(optionally --containerfile Containerfile.python-cuda)"
+                )
     echo("start the server with: faberon serve")
 
 
@@ -718,7 +791,7 @@ def list_campaigns(
         for info in infos:
             campaign = info["campaign"]
             created = datetime.fromisoformat(campaign["created_at"])
-            exps, gpu_h, best = _progress_columns(info)
+            exps, gpu_h, best = _get_progress_columns(info)
             line = (
                 f"{campaign['campaign_id']}  "
                 f"{created.strftime('%Y-%m-%d %H:%M')}  "
@@ -732,7 +805,7 @@ def list_campaigns(
             echo(line)
 
 
-def _progress_columns(info: dict) -> tuple[str, str, str]:
+def _get_progress_columns(info: dict) -> tuple[str, str, str]:
     """The EXPS, GPU-H, and BEST list columns for one campaign."""
     progress = info["progress"]
     plan = info["campaign"]["plan"]
@@ -785,7 +858,7 @@ def show_campaign(
 
 
 @app.command("events")
-def campaign_events(
+def show_events(
     campaign_id: UUID,
     follow: bool = Option(False, "--follow", "-f", help="Stream new events live."),
     after: int = Option(
@@ -884,6 +957,38 @@ def chat(ctx: typer.Context) -> None:
     if shim is not None:
         os.execvp(shim, [shim, *ctx.args])
     _print_chat_install_guidance()
+
+
+@image_app.command("build")
+def image_build(
+    containerfile: Path = Option(
+        image_mod._get_default_containerfile(),
+        "--containerfile",
+        help="The image definition to build (default: the lighter Python image).",
+    ),
+) -> None:
+    """Build the job image and register it as container_image."""
+    containerfile = image_mod.resolve_containerfile(containerfile)
+    if not containerfile.is_file():
+        echo(
+            f"no {containerfile}: pass --containerfile with an existing file "
+            "or a packaged name",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    output = Path(config.container_image()).expanduser()
+    if image_mod.image_is_current(containerfile, output):
+        echo(f"image is up to date at {output}")
+        return
+    echo(f"building the job image from {containerfile} ...")
+    try:
+        image_mod.build_image(containerfile, output)
+    except image_mod.ImageBuildError as exc:
+        echo(str(exc), err=True)
+        raise typer.Exit(code=2) from None
+    if image_mod.register_in_config():
+        echo(f"wrote container_image to {config.config_path()}")
+    echo(f"image ready at {output}")
 
 
 def main() -> None:

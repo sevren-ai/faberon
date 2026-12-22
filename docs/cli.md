@@ -8,7 +8,7 @@ The `faberon` command is installed with the brain (see [install.md](install.md))
 faberon init
 ```
 
-Setup wizard. Generates the API token, asks for the LLM model and the experiment repo root and, on a Slurm cluster, the account, then writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
+Setup wizard. Generates the API token and asks for the LLM model and experiment repo root. On a Slurm cluster it also asks for the account, GPU cap, and an optional read-only data root. It writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
 
 ## faberon serve
 

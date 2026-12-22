@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run on a Slurm login node the tests CI cannot: Slurm job-submission tests,
 # LLM tests, and the CLI tests that need sbatch on PATH. This is the run every PR
-# must paste into its description.
+# must paste into its description. --cuda additionally runs the CUDA experiment
+# (needs a CUDA-capable deployment image at the configured-or-default path).
 #
 # Required: `slurm_account` and `model` in the Faberon config file,
 # plus the provider key in its [env] table
@@ -37,7 +38,21 @@ fi
 # pytest wipes this directory on each run.
 basetemp="${XDG_CACHE_HOME:-$HOME/.cache}/faberon-pytest"
 
-echo ">> pytest -m 'slurm or llm or sbatch'"
-FABERON_SLURM_INTEGRATION=1 uv run pytest -rs -m "slurm or llm or sbatch" --basetemp="$basetemp"
+markers="slurm or llm or sbatch"
+for arg in "$@"; do
+    case "$arg" in
+        --cuda)
+            markers="$markers or cuda"
+            export FABERON_CUDA_INTEGRATION=1
+            ;;
+        *)
+            echo "error: unknown flag $arg (known: --cuda)" >&2
+            exit 2
+            ;;
+    esac
+done
+
+echo ">> pytest -m '$markers'"
+FABERON_SLURM_INTEGRATION=1 uv run pytest -rs -m "$markers" --basetemp="$basetemp"
 
 echo "Cluster tests passed."
