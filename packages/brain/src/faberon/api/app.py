@@ -30,6 +30,7 @@ from ..schema.plan import (
     ResearchPlan,
     check_command,
     read_target_text,
+    resolve_readonly_mounts,
     resolve_target_in_repo,
 )
 from ..workflow import (
@@ -145,6 +146,14 @@ def _launch_campaign(
     # Campaign repos must live under the operator-configured root.
     root = Path(config.exp_root()).expanduser().resolve()
     repo = Path(repo_path).expanduser().resolve()
+    if "," in str(repo) or ":" in str(repo):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"repo_path {repo} contains ',' or ':', which the container "
+                "mount syntax cannot represent"
+            ),
+        )
     if not repo.is_relative_to(root):
         raise HTTPException(
             status_code=422,
@@ -174,6 +183,31 @@ def _launch_campaign(
         resolve_target_in_repo(repo_path, plan.target_file)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+
+    # Data mounts stay under the deployment's allowlist root.
+    try:
+        resolved_mounts = resolve_readonly_mounts(
+            config.readonly_root(), plan.readonly_mounts
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    plan = plan.model_copy(update={"readonly_mounts": resolved_mounts})
+
+    # A data mount that overlaps the repo would hand the live .git to the
+    # container; jobs must only ever see the snapshot of their commit.
+    repo_resolved = Path(repo_path).resolve()
+    for mount in resolved_mounts:
+        mount_path = Path(mount)
+        if mount_path.is_relative_to(repo_resolved) or repo_resolved.is_relative_to(
+            mount_path
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"readonly_mounts entry {mount!r} must not overlap the "
+                    "experiment repo"
+                ),
+            )
 
     # A plan may not request more GPUs per job than the deployment allows.
     if max_gpus is not None and plan.gpus > max_gpus:
@@ -415,6 +449,7 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     gpus = config.slurm_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
+        container_image=config.container_image(),
         max_gpus=gpus,
         max_walltime=config.max_time(),
     )

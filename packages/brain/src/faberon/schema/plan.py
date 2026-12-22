@@ -68,6 +68,7 @@ class ResearchPlan(BaseModel):
     max_concurrency: int = Field(default=1, ge=1)
     gpus: int = Field(default=1, ge=1)
     walltime: int = Field(gt=0)  # in minutes
+    readonly_mounts: list[str] = Field(default_factory=list)
 
     @field_validator("metric")
     @classmethod
@@ -118,6 +119,12 @@ class ProgramPolicy(BaseModel):
         return _require_bare_name(value)
 
 
+def _resolves_into_dot_git(repo: Path, resolved: Path) -> bool:
+    """True when the resolved path is the repo's .git or anything under it."""
+    relative = resolved.relative_to(repo)
+    return bool(relative.parts) and relative.parts[0] == ".git"
+
+
 def _require_repo_script(repo: Path, program: str, script: str) -> None:
     resolved = (repo / script).resolve()
     if not resolved.is_relative_to(repo) or not resolved.is_file():
@@ -125,6 +132,8 @@ def _require_repo_script(repo: Path, program: str, script: str) -> None:
             f"{program} must run a script that exists in the repo; "
             "inline code is not allowed"
         )
+    if _resolves_into_dot_git(repo, resolved):
+        raise ValueError(f"{program} must not run a script inside .git")
 
 
 def check_command(
@@ -236,7 +245,8 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     """Resolve the target file inside the repo, rejecting escape.
 
     The target must be a relative path whose resolved location stays under
-    the resolved repo root. Rejects absolute paths and ``..`` traversal.
+    the resolved repo root. Rejects absolute paths, ``..`` traversal, and
+    anything inside ``.git``.
     """
     target = Path(target_file)
     if target.is_absolute():
@@ -245,6 +255,36 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     resolved = (repo / target).resolve()
     if not resolved.is_relative_to(repo):
         raise ValueError("target_file must stay inside the repo")
+    if _resolves_into_dot_git(repo, resolved):
+        raise ValueError("target_file must not be inside .git")
+    return resolved
+
+
+def resolve_readonly_mounts(root: str | None, mounts: list[str]) -> list[str]:
+    """Validate and resolve a plan's read-only mounts, rejecting escape."""
+    if not mounts:
+        return []
+    if root is None:
+        raise ValueError(
+            "plan has readonly_mounts, but no Faberon readonly_root is configured"
+        )
+    resolved_root = Path(root).resolve()
+    resolved = []
+    for mount in mounts:
+        path = Path(mount)
+        if not path.is_absolute():
+            raise ValueError(f"readonly_mounts entry {mount!r} must be absolute")
+        path = path.resolve()
+        if not path.is_relative_to(resolved_root):
+            raise ValueError(f"readonly_mounts entry {mount!r} escapes readonly_root")
+        if "," in str(path) or ":" in str(path):
+            raise ValueError(
+                f"readonly_mounts entry {mount!r} contains ',' or ':', "
+                "which the container mount syntax cannot represent"
+            )
+        if not path.is_dir():
+            raise ValueError(f"readonly_mounts entry {mount!r} is not a directory")
+        resolved.append(str(path))
     return resolved
 
 

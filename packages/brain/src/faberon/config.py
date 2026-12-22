@@ -26,6 +26,8 @@ DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
 DEFAULT_EXP_ROOT = os.path.expanduser("~")
+DEFAULT_CONTAINER_IMAGE = os.path.join(DEFAULT_STATE_DIR, "faberon.sqsh")
+DEFAULT_JOB_PYTHON = "/usr/bin/python3"
 # One entry per program a plan's command may use; the fields mirror
 # schema.plan.ProgramPolicy. Anything not listed here is rejected.
 DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
@@ -253,6 +255,21 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
     return int(value) if value is not None else None
 
 
+def container_image() -> str:
+    """The image file Slurm jobs run in: the configured path, or the default."""
+    return _get("container_image") or DEFAULT_CONTAINER_IMAGE
+
+
+def job_python() -> str:
+    """The interpreter the dependency sync pins, or the default /usr/bin/python3."""
+    return _get("job_python") or DEFAULT_JOB_PYTHON
+
+
+def readonly_root() -> str | None:
+    """Allowlist root for a plan's ``readonly_mounts``, or None to forbid them."""
+    return _get("readonly_root")
+
+
 def max_time() -> int | None:
     """The walltime cap in minutes, or None for no cap."""
     value = _get("max_time")
@@ -265,6 +282,11 @@ def api_url() -> str:
     if url:
         return str(url).rstrip("/")
     return f"http://{host()}:{port()}"
+
+
+def env_table() -> dict[str, str]:
+    """The credentials in the config file's ``[env]`` table."""
+    return {key: str(value) for key, value in load().get("env", {}).items()}
 
 
 def apply_env() -> None:

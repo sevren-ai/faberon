@@ -55,7 +55,7 @@ The brain requires Python 3.14; uv installs a managed one on first use if the sy
 
 ### A3. Install Node (optional)
 
-Only needed if you want the chat interface. Faberon Chat needs Node 22.19 or newer.
+Only needed if you want the chat interface. Faberon Chat needs Node 22.24.0+, 24.24.0+, or 26.15.1+; older releases carry known CVEs. Check with `node --version`.
 
 On Fedora:
 
@@ -114,15 +114,26 @@ The brain requires Python 3.14; uv installs a managed one on first use if the sy
 
 ### B3. Install Node (optional)
 
-Only needed if you want the chat interface. Faberon Chat needs Node 22.19 or newer, installed in user space since there is no sudo:
+Only needed if you want the chat interface. Faberon Chat needs Node 22.24.0+, 24.24.0+, or 26.15.1+; older releases carry known CVEs. Check with `node --version`. Install it in user space, since there is no sudo:
 
 ```bash
 mkdir -p ~/.local/node
-curl -fsSL https://nodejs.org/dist/v22.23.1/node-v22.23.1-linux-x64.tar.xz | tar -xJ --strip-components=1 -C ~/.local/node
+curl -fsSL https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz | tar -xJ --strip-components=1 -C ~/.local/node
 export PATH="$HOME/.local/node/bin:$PATH"   # add to your shell profile
 ```
 
 A version manager such as `nvm` or `mise` works too.
+
+### B4. Check enroot (Slurm clusters only)
+
+Only needed to run campaigns on Slurm. The compute nodes use the site's pyxis/enroot plugin; that is the site's install. The login node needs enroot too: the enroot image builder and the dependency sync (for `uv.lock` repos) both run user-space containers there (`enroot create` plus `enroot start` on an extracted rootfs, which needs squashfs-tools but not squashfuse). Check:
+
+```bash
+enroot version            # 4.0.0 or newer for the digest-pinned image build
+command -v unsquashfs mksquashfs
+```
+
+Without docker or podman on the login node, enroot is also how `faberon image build` runs there.
 
 ## 4. Install the Faberon brain
 
@@ -137,7 +148,7 @@ Or from source:
 ```bash
 git clone https://github.com/sevren-ai/faberon
 cd faberon
-uv tool install packages/brain
+uv tool install packages/brain  # add --force --reinstall when upgrading
 ```
 
 `uv tool` puts the `faberon` command on your `PATH`, so it works from any shell, including a fresh `tmux` session. To upgrade later, see [Upgrading Faberon](troubleshooting.md#upgrading-faberon).
@@ -156,7 +167,7 @@ The wizard generates the API token, asks for the LLM model and the experiment re
 
 ## 6. Install Faberon Chat (optional)
 
-Skip this section if you do not want the chat interface. It needs Node 22.19 or newer (step A3 or B3 of your track).
+Skip this section if you do not want the chat interface. It needs Node (step A3 or B3 of your track).
 
 Faberon Chat is a Pi extension. Install the Pi CLI and register the extension from npm:
 

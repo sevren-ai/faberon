@@ -95,7 +95,28 @@ def test_optional_accessors_return_none(config_file):
     assert config.api_token() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
+    assert config.readonly_root() is None
     assert config.max_time() is None
+
+
+def test_container_image(config_file):
+    """The configured path wins; unset, the default location applies."""
+    assert config.container_image() == config.DEFAULT_CONTAINER_IMAGE
+    config_file.write_text('container_image = "/images/faberon.sqsh"\n')
+    assert config.container_image() == "/images/faberon.sqsh"
+
+
+def test_env_table(config_file):
+    """The [env] table reads back as string values."""
+    config_file.write_text('[env]\nKEY = "value"\n')
+    assert config.env_table() == {"KEY": "value"}
+
+
+def test_job_python(config_file):
+    """The configured interpreter wins; unset, /usr/bin/python3 applies."""
+    assert config.job_python() == "/usr/bin/python3"
+    config_file.write_text('job_python = "/usr/local/bin/python3.13"\n')
+    assert config.job_python() == "/usr/local/bin/python3.13"
 
 
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
