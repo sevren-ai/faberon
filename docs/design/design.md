@@ -53,7 +53,7 @@ Design rule: **one brain**. The CLI/chat interface and the drafter propose; the 
 
 ## 3. Key Mechanisms
 
-**Durable Slurm loop.** Workflow: submit (idempotent on `submission_key`) → wait → judge → decide next. Completion detection is **poll-first** (`DBOS.sleep` + local `sacct`) because compute-node to login-node HTTP egress is unverified. The Slurm-epilog `curl` webhook (`DBOS.send` → `recv`) drops in later as a fast path with no workflow changes. The executor sits behind a narrow `submit`/`status`/`cancel` interface: the real Slurm adapter first, a fake-subprocess shim for off-cluster unit tests. A DBOS queue (`concurrency=N`) caps parallel jobs.
+**Durable Slurm loop.** Workflow: propose → submit (idempotent on `submission_key`) → wait → record outcome → decide next. Completion detection is **poll-first** (`DBOS.sleep` + local `sacct`) because compute-node to login-node HTTP egress is unverified. The Slurm-epilog `curl` webhook (`DBOS.send` → `recv`) drops in later as a fast path with no workflow changes. The executor sits behind a narrow `submit`/`status`/`cancel` interface: the real Slurm adapter first, a fake-subprocess shim for off-cluster unit tests. A DBOS queue (`concurrency=N`) caps parallel jobs.
 
 **Event ledger.** Append-only, in Postgres (queryable). Families: `campaign.*`, `experiment.*`, `intervention.*`, `idea.injected`, `budget.*`, `approval.*`. Every event carries actor, reason, and a plan-clause reference. The ledger, plus a living research-notes file, is the source of truth a fresh agent re-orients from. No process's memory is authoritative.
 
@@ -63,7 +63,7 @@ Design rule: **one brain**. The CLI/chat interface and the drafter propose; the 
 
 **Human steering.** `POST /campaigns/{id}/ideas` wraps `DBOS.send`: the idea lands in the ledger and the agent weighs it at its next decision boundary. Advisory is the default; an imperative mode that forces execution is a config flag, recorded per event. Approvals for gated actions use the same signal path. Human and agent actions are the same kind of event.
 
-**Judgment.** Each experiment's hypothesis and expected metric movement are recorded up front. Outcomes are scored with a robust confidence measure (e.g. MAD-based) before keep/discard. Optional eval-suite non-regression acts as backpressure.
+**Judgment.** Each experiment's hypothesis and expected metric movement are recorded up front. Outcomes are scored with a robust confidence measure (e.g. MAD-based). Optional eval-suite non-regression acts as backpressure.
 
 ## 4. External API (v0)
 
