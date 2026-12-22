@@ -6,7 +6,7 @@ Add an item when something is worth remembering and clearly not in the current r
 
 ## Execution backends beyond Slurm
 
-Slurm is the primary path. The executor interface (`submit` / `status` / `cancel`) is the place other backends plug in. There is also a local executor for sequential experiments on a workstation.
+Slurm is the primary path. The executor interface (`submit` / `status` / `cancel`) is the place other backends plug in. There is also a local executor for workstation experiments.
 
 Executors planned in future work:
 - **Cloud batch**: adapters for cloud job APIs (for example AWS Batch, GCP Batch).
