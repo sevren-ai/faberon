@@ -120,7 +120,7 @@ def test_job_python(config_file):
 
 
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
-    """The [env] table fills in unset variables and leaves set ones alone."""
+    """The [env] table fills unset variables and overrides inherited ones."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "already-set")
     config_file.write_text(
@@ -128,7 +128,7 @@ def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
     )
     config.apply_env()
     assert os.environ["OPENROUTER_API_KEY"] == "sk-or"
-    assert os.environ["OPENAI_API_KEY"] == "already-set"
+    assert os.environ["OPENAI_API_KEY"] == "from-file"
 
 
 def test_write_roundtrip_and_permissions(config_file):
