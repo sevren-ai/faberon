@@ -120,8 +120,9 @@ def _derive_successor_plan(
     limits, its baseline reseeded from the best kept metric."""
     plan = info.campaign.plan
     best_metric = info.progress.best_metric
-    return plan.model_copy(
-        update={
+    return ResearchPlan.model_validate(
+        {
+            **plan.model_dump(),
             "budget_gpu_hours": budget_gpu_hours,
             "max_experiments": max_experiments,
             "baseline": best_metric if best_metric is not None else plan.baseline,
@@ -497,11 +498,14 @@ def _register_routes(app: FastAPI) -> None:
         predecessor, info = _get_predecessor(
             ledger, campaign_id, raise_when_active=True
         )
-        plan = _derive_successor_plan(
-            info,
-            budget_gpu_hours=body.budget_gpu_hours,
-            max_experiments=body.max_experiments,
-        )
+        try:
+            plan = _derive_successor_plan(
+                info,
+                budget_gpu_hours=body.budget_gpu_hours,
+                max_experiments=body.max_experiments,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
         succession_sha = get_best_kept_sha(ledger, predecessor)
         lineage = Predecessor(campaign_id=campaign_id, sha=succession_sha)
         return _launch_campaign(

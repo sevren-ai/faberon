@@ -466,6 +466,37 @@ def test_campaign_stops_on_budget(dbos, repo, tmp_path):
     assert ended.payload["experiments_done"] == 4
 
 
+def test_campaign_zero_gpu_budget(dbos, repo):
+    """A disabled GPU budget leaves max_experiments as the campaign cap."""
+    runtime = Runtime(
+        FakeExecutor(elapsed_seconds=3600.0),
+        Ledger(config.database_url()),
+        config_name=f"campaign-{uuid.uuid4().hex}",
+    )
+    DBOS.register_instance(runtime)
+    runner = CampaignRunner(runtime, proposer=FakeProposer())
+    setup = CampaignSetup(
+        campaign_id=uuid.uuid4(),
+        plan=make_plan(budget_gpu_hours=0, max_experiments=2, gpus=0),
+        poll_interval_seconds=0.05,
+        repo_path=str(repo),
+        branch="main",
+    )
+    DBOS.launch()
+
+    stop_reason = runner.run_campaign(setup)
+
+    assert stop_reason == StopReason.MAX_EXPERIMENTS.value
+    ledger = Ledger(config.database_url())
+    events = list(ledger.tail(setup.campaign_id))
+    ledger.close()
+    ended = next(e for e in events if e.type == EventType.CAMPAIGN_ENDED)
+    assert ended.payload["experiments_done"] == 2
+    assert ended.payload["gpu_hours_burned"] == 0
+    completed = [e for e in events if e.type == EventType.EXPERIMENT_COMPLETED]
+    assert [e.payload["gpus"] for e in completed] == [0, 0]
+
+
 def test_campaign_gpu_budget(dbos, repo):
     runtime = Runtime(
         FakeExecutor(elapsed_seconds=3600.0),  # 1 wall-clock hour per job
