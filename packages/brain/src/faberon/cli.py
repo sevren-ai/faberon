@@ -530,19 +530,23 @@ def init(
     notes: list[str] = []
     if model.startswith("openrouter:"):
         key = _prompt_secret(
-            "OpenRouter API key", env_values.get("OPENROUTER_API_KEY", "")
+            "OpenRouter API key",
+            env_values.get("OPENROUTER_API_KEY")
+            or os.environ.get("OPENROUTER_API_KEY", ""),
         )
         if key:
             env_values["OPENROUTER_API_KEY"] = key
     elif model.startswith("openai:"):
         base = _ask(
             "OpenAI-compatible base URL",
-            default=env_values.get("OPENAI_BASE_URL") or "",
+            default=env_values.get("OPENAI_BASE_URL")
+            or os.environ.get("OPENAI_BASE_URL", ""),
         )
         if base:
             env_values["OPENAI_BASE_URL"] = base
         key = _prompt_secret(
-            "OpenAI-compatible API key", env_values.get("OPENAI_API_KEY", "")
+            "OpenAI-compatible API key",
+            env_values.get("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", ""),
         )
         if key:
             env_values["OPENAI_API_KEY"] = key
