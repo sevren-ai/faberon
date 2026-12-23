@@ -216,7 +216,7 @@ def _launch_campaign(
             status_code=422,
             detail=(
                 f"plan requests {plan.gpus} GPUs per job, "
-                f"but this deployment caps jobs at {max_gpus} (slurm_gpus)"
+                f"but this deployment caps jobs at {max_gpus} (max_gpus)"
             ),
         )
 
@@ -447,12 +447,14 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: Slurm executor from the config file."""
     account = config.slurm_account(raise_on_none=True)
     token = config.api_token(raise_on_none=True)
-    gpus = config.slurm_gpus(raise_on_none=True)
+    gpus = config.max_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
         container_image=config.container_image(),
         max_gpus=gpus,
         max_walltime=config.max_time(),
+        job_cpus=config.job_cpus(),
+        job_memory=config.job_memory(),
     )
     return create_app(
         executor=executor, auth_token=token, no_recover=no_recover, max_gpus=gpus

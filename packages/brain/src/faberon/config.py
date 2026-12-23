@@ -241,20 +241,6 @@ def slurm_account(raise_on_none: bool = False) -> str | None:
     return _get("slurm_account", raise_on_none=raise_on_none)
 
 
-@overload
-def slurm_gpus(raise_on_none: Literal[True]) -> int: ...
-
-
-@overload
-def slurm_gpus(raise_on_none: bool = False) -> int | None: ...
-
-
-def slurm_gpus(raise_on_none: bool = False) -> int | None:
-    """Max GPUs per Slurm job (deployment-side cap), or None for the local executor."""
-    value = _get("slurm_gpus", raise_on_none=raise_on_none)
-    return int(value) if value is not None else None
-
-
 def _integer_setting(key: str, value: Any) -> int:
     """Require a TOML integer, rejecting bools and lossy numeric conversions."""
     if isinstance(value, bool) or not isinstance(value, int):

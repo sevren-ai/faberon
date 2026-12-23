@@ -96,7 +96,6 @@ def test_optional_accessors_return_none(config_file):
     """Optional settings return None; absence is the value, not a default."""
     assert config.api_token() is None
     assert config.slurm_account() is None
-    assert config.slurm_gpus() is None
     assert config.max_gpus() is None
     assert config.readonly_root() is None
     assert config.max_time() is None
@@ -175,7 +174,7 @@ def test_write_roundtrip_and_permissions(config_file):
             "database_url": "postgres:///faberon",
             "model": "openrouter:x/y",
             "executor": "slurm",
-            "slurm_gpus": 2,
+            "max_gpus": 2,
         },
         {"OPENROUTER_API_KEY": "sk-or"},
     )
@@ -183,7 +182,7 @@ def test_write_roundtrip_and_permissions(config_file):
     assert mode == 0o600
     loaded = config.load()
     assert loaded["api_token"] == "tok:en"
-    assert loaded["slurm_gpus"] == 2
+    assert loaded["max_gpus"] == 2
     assert loaded["env"] == {"OPENROUTER_API_KEY": "sk-or"}
 
 

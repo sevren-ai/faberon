@@ -168,7 +168,8 @@ def _stamped_allowlist() -> str:
 # Executor-agnostic serve behavior runs against both executors.
 _SERVE_LOCAL = 'executor = "local"\n'
 _SERVE_SLURM = (
-    'executor = "slurm"\napi_token = "tok"\nslurm_account = "acct"\nslurm_gpus = 2\n'
+    'executor = "slurm"\napi_token = "tok"\nslurm_account = "acct"\n'
+    "max_gpus = 0\njob_cpus = -1\njob_memory = -1\n"
 )
 
 
@@ -555,10 +556,11 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.sbatch
 def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Slurm init validates and records the optional read-only data root."""
+    """Slurm init migrates the GPU cap and validates the read-only data root."""
     from faberon import image as image_mod
 
     config_file = _init_env(tmp_path, monkeypatch)
+    config_file.write_text("slurm_gpus = 0\n")
     monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: True)
     # Isolate from the machine's real default image so the offer fires.
     monkeypatch.setattr(
@@ -580,7 +582,10 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "slurm"
     assert data["slurm_account"] == "acct01"
-    assert data["slurm_gpus"] == 1
+    assert data["max_gpus"] == 0
+    assert data["job_cpus"] == -1
+    assert data["job_memory"] == -1
+    assert "slurm_gpus" not in data
     assert data["readonly_root"] == str(tmp_path)
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
@@ -612,6 +617,9 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
     assert "Containerfile.python-cuda" in result.output
     data = tomllib.loads(config_file.read_text())
     assert data["container_image"] == str(output)
+    assert data["max_gpus"] == 1
+    assert data["job_cpus"] == -1
+    assert data["job_memory"] == -1
 
 
 @pytest.mark.no_sbatch

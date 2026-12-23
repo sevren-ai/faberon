@@ -50,8 +50,23 @@ def _get_required_settings(executor_name: str | None) -> list[str]:
     """Every key that should be in the config."""
     required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
     if executor_name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus"]
+        required += [
+            "api_token",
+            "slurm_account",
+            "max_gpus",
+            "job_cpus",
+            "job_memory",
+        ]
     return required
+
+
+def _missing_settings(settings: dict[str, Any], executor_name: str | None) -> list[str]:
+    """Required keys that are absent or empty; zero is a configured value."""
+    return [
+        key
+        for key in _get_required_settings(executor_name)
+        if key not in settings or settings[key] is None or settings[key] == ""
+    ]
 
 
 def _print_chat_install_guidance() -> None:
@@ -166,8 +181,7 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
-    required = _get_required_settings(name)
-    missing = [key for key in required if not settings.get(key)]
+    missing = _missing_settings(settings, name)
     if missing:
         echo(f"missing configuration: {', '.join(missing)}", err=True)
         echo(f"run `faberon init` (config file: {config.config_path()})", err=True)
@@ -596,9 +610,17 @@ def init(
             "Slurm account",
             default=existing.get("slurm_account"),
         )
-        values["slurm_gpus"] = _ask(
-            "Max GPUs per job", type=int, default=int(existing.get("slurm_gpus", 1))
+        legacy_gpus = values.pop("slurm_gpus", None)
+        gpu_default = existing.get(
+            "max_gpus", legacy_gpus if legacy_gpus is not None else 1
         )
+        values["max_gpus"] = _ask(
+            "Max GPUs per job", type=int, default=int(gpu_default)
+        )
+        for key, default in (("job_cpus", -1), ("job_memory", -1)):
+            if key not in existing:
+                added.append(key)
+            values[key] = int(existing.get(key, default))
         while True:
             data_root_input = _ask(
                 "Read-only data root (optional; datasets and caches)",
@@ -615,6 +637,9 @@ def init(
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
+        values.pop("max_gpus", None)
+        values.pop("job_cpus", None)
+        values.pop("job_memory", None)
         values.pop("readonly_root", None)
 
     while True:
@@ -629,7 +654,7 @@ def init(
     values["experiment_root"] = str(root)
 
     # The wizard must have set everything serve requires
-    missing = [key for key in _get_required_settings(executor) if not values.get(key)]
+    missing = _missing_settings(values, executor)
     if missing:
         echo(f"internal error: init did not set {', '.join(missing)}", err=True)
         raise typer.Exit(code=2)
