@@ -438,10 +438,14 @@ def test_plan_goal_min_length():
     assert len(plan.goal) == MIN_PROSE_LENGTH
 
 
-def test_plan_rejects_non_positive_budget():
-    """A zero budget is rejected."""
-    with pytest.raises(ValidationError):
+def test_plan_zero_budget():
+    """A zero budget is valid only when the plan requests no GPUs."""
+    with pytest.raises(ValidationError, match="zero only when gpus is 0"):
         _minimal_plan(budget_gpu_hours=0)
+    plan = _minimal_plan(budget_gpu_hours=0, gpus=0)
+    assert plan.budget_gpu_hours == 0
+    with pytest.raises(ValidationError):
+        _minimal_plan(budget_gpu_hours=-1, gpus=0)
 
 
 def test_plan_rejects_non_positive_max_experiments():
@@ -455,10 +459,11 @@ def test_plan_gpus_defaults_to_one():
     assert _minimal_plan().gpus == 1
 
 
-def test_plan_rejects_non_positive_gpus():
-    """Zero gpus is rejected."""
+def test_plan_zero_gpus():
+    """CPU-only plans are valid; negative GPU counts are not."""
+    assert _minimal_plan(gpus=0).gpus == 0
     with pytest.raises(ValidationError):
-        _minimal_plan(gpus=0)
+        _minimal_plan(gpus=-1)
 
 
 def test_plan_requires_target_file():

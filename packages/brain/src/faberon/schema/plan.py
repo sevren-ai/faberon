@@ -63,10 +63,10 @@ class ResearchPlan(BaseModel):
     target_file: str = Field(min_length=1)
     metric: str = Field(min_length=1)
     baseline: float
-    budget_gpu_hours: float = Field(gt=0)
+    budget_gpu_hours: float = Field(ge=0)
     max_experiments: int = Field(ge=1)
     max_concurrency: int = Field(default=1, ge=1)
-    gpus: int = Field(default=1, ge=1)
+    gpus: int = Field(default=1, ge=0)
     walltime: int = Field(gt=0)  # in minutes
     readonly_mounts: list[str] = Field(default_factory=list)
 
@@ -80,6 +80,13 @@ class ResearchPlan(BaseModel):
                 "spaces or additional comments are not allowed"
             )
         return value
+
+    @model_validator(mode="after")
+    def _zero_budget_requires_cpu_only(self) -> ResearchPlan:
+        """A zero GPU budget is only valid for CPU-only plans."""
+        if self.budget_gpu_hours == 0 and self.gpus != 0:
+            raise ValueError("budget_gpu_hours may be zero only when gpus is 0")
+        return self
 
 
 class ProgramPolicy(BaseModel):
