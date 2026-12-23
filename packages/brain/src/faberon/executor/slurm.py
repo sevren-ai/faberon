@@ -300,6 +300,9 @@ class SlurmExecutor:
             # --container-env preserves NVIDIA_VISIBLE_DEVICES from the
             # submission environment, so the value must be present there.
             env["NVIDIA_VISIBLE_DEVICES"] = "all"
+        else:
+            # A login-shell value must not enable the NVIDIA hook for CPU jobs.
+            env.pop("NVIDIA_VISIBLE_DEVICES", None)
         # The working directory is the snapshot
         result = subprocess.run(
             _render_sbatch(

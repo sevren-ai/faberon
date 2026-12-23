@@ -326,7 +326,7 @@ def test_submit_job_resources_cpu(tmp_path, monkeypatch):
         return real_run(args, **kwargs)
 
     monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
-    monkeypatch.delenv("NVIDIA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("NVIDIA_VISIBLE_DEVICES", "all")
     request = SubmitRequest(
         argv=["python3", "train.py"],
         submission_key="k1",
