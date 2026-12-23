@@ -255,6 +255,52 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
     return int(value) if value is not None else None
 
 
+def _integer_setting(key: str, value: Any) -> int:
+    """Require a TOML integer, rejecting bools and lossy numeric conversions."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{key} must be an integer, got {value!r}")
+    return value
+
+
+def _job_resource(key: str) -> int:
+    """Read a positive job resource, or -1 for Slurm site control."""
+    value = _integer_setting(key, _get(key, raise_on_none=True))
+    if value != -1 and value <= 0:
+        raise ConfigError(f"{key} must be -1 or a positive integer, got {value}")
+    return value
+
+
+def job_cpus() -> int:
+    """CPUs per job, or -1 to leave CPU selection to the Slurm site."""
+    return _job_resource("job_cpus")
+
+
+def job_memory() -> int:
+    """Memory per job in GiB, or -1 to leave selection to the Slurm site."""
+    return _job_resource("job_memory")
+
+
+@overload
+def max_gpus(raise_on_none: Literal[True]) -> int: ...
+
+
+@overload
+def max_gpus(raise_on_none: bool = False) -> int | None: ...
+
+
+def max_gpus(raise_on_none: bool = False) -> int | None:
+    """Max GPUs per job for either executor, or None when not configured."""
+    value = load().get("max_gpus")
+    if value is None:
+        if raise_on_none:
+            raise ConfigError("no max_gpus in the config file: run `faberon init`")
+        return None
+    value = _integer_setting("max_gpus", value)
+    if value < 0:
+        raise ConfigError(f"max_gpus must be non-negative, got {value}")
+    return value
+
+
 def container_image() -> str:
     """The image file Slurm jobs run in: the configured path, or the default."""
     return _get("container_image") or DEFAULT_CONTAINER_IMAGE

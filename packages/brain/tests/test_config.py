@@ -85,6 +85,8 @@ def test_required_accessors_raise(config_file):
         config.state_dir,
         config.command_allowlist,
         config.exp_root,
+        config.job_cpus,
+        config.job_memory,
     ):
         with pytest.raises(config.ConfigError, match="run `faberon init`"):
             accessor()
@@ -95,8 +97,41 @@ def test_optional_accessors_return_none(config_file):
     assert config.api_token() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
+    assert config.max_gpus() is None
     assert config.readonly_root() is None
     assert config.max_time() is None
+    with pytest.raises(config.ConfigError, match="run `faberon init`"):
+        config.max_gpus(raise_on_none=True)
+
+
+def test_job_resources(config_file):
+    """Job resources accept positive values, Slurm site control, and zero GPUs."""
+    config.write(config_file, {"job_cpus": -1, "job_memory": 4, "max_gpus": 0}, {})
+    assert config.job_cpus() == -1
+    assert config.job_memory() == 4
+    assert config.max_gpus(raise_on_none=True) == 0
+
+    config.write(config_file, {"job_cpus": 2, "job_memory": -1, "max_gpus": 3}, {})
+    assert config.job_cpus() == 2
+    assert config.job_memory() == -1
+    assert config.max_gpus() == 3
+
+
+@pytest.mark.parametrize("key", ["job_cpus", "job_memory"])
+@pytest.mark.parametrize("value", [0, -2, 1.5, "1", True])
+def test_job_resources_reject_invalid(config_file, key, value):
+    """CPU and memory reject zero, invalid sentinels, and non-integers."""
+    config.write(config_file, {key: value}, {})
+    with pytest.raises(config.ConfigError, match=key):
+        getattr(config, key)()
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, "1", True])
+def test_max_gpus_rejects_invalid(config_file, value):
+    """The GPU cap rejects negative and non-integer values."""
+    config.write(config_file, {"max_gpus": value}, {})
+    with pytest.raises(config.ConfigError, match="max_gpus"):
+        config.max_gpus()
 
 
 def test_container_image(config_file):
