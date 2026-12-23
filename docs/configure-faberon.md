@@ -26,7 +26,9 @@ The wizard does not prompt for every default setting. Edit the config file direc
 | `model` | LLM for the proposer, for example `openrouter:<provider>/<model>`. |
 | `executor` | `slurm` or `local`. Default: `slurm` when `sbatch` has the pyxis container plugin, else `local`. |
 | `slurm_account` | Slurm account to bill jobs to. Required with the Slurm executor. |
-| `slurm_gpus` | Max GPUs per job (default 1). Plans request GPUs per job via their `gpus` field; requests above this cap are rejected at campaign creation. Slurm executor only. |
+| `max_gpus` | Max GPUs a plan may request per job. Default: 1 on Slurm, the detected NVIDIA count locally. Requests above the cap are rejected at campaign creation. |
+| `job_cpus` | CPU request. A positive integer, or `-1` to use the site's defaults. |
+| `job_memory` | Memory request for jobs in GiB. A positive integer, or `-1` to use the site's defaults. |
 | `container_image` | The container image file every Slurm job runs in. Required with the Slurm executor; see below. |
 | `job_python` | Interpreter in the job image used for the dependency sync (default `/usr/bin/python3`). Must exist in the image; the venv is built by i and no login-node interpreter is involved. Set it when your image's Python lives elsewhere. |
 | `readonly_root` | Allowlist root for a plan's `readonly_mounts` (datasets, weights a job may read). Unset: plans may not name data mounts. Entries may not overlap the experiment repo. |
@@ -37,6 +39,12 @@ The wizard does not prompt for every default setting. Edit the config file direc
 | `database_url` | Postgres connection URL. |
 | `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
 | `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and replaces an existing table only with your consent. Edit the `[[command_allowlist]]` entries directly. |
+
+### CPU-only campaigns
+
+Set `gpus = 0` in the plan. Slurm omits `--gres` and the NVIDIA container environment. `max_gpus = 0` restricts a deployment to CPU-only plans.
+
+CPU-only jobs burn zero GPU-hours so the `budget_gpu_hours` condition becomes unused. The required `max_experiments` and per-job `walltime` remain hard bounds.
 
 ### Command allowlist
 
