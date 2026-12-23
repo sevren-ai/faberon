@@ -191,6 +191,23 @@ def test_render_sbatch():
     assert args[8] == _render_script(["uv", "run", "train.py"])
 
 
+def test_render_sbatch_job_resources():
+    """Numeric CPU and memory settings render their Slurm resource flags."""
+    args = _render_sbatch(
+        "faberon:exp-1",
+        "minerva",
+        ["uv", "run", "train.py"],
+        gpus=0,
+        cpus=4,
+        memory=16,
+        cwd="/home/u/repo",
+        time_limit=240,
+    )
+    assert "--cpus-per-task=4" in args
+    assert "--mem=16G" in args
+    assert not any(arg.startswith("--gres=") for arg in args)
+
+
 @pytest.mark.parametrize(
     "walltime,max_walltime,expected",
     [
@@ -284,6 +301,51 @@ def test_walltime_clamp_warning(caplog, image):
     with caplog.at_level(logging.WARNING, logger="faberon.executor.slurm"):
         assert executor._get_effective_walltime(request) == 60
     assert "requested 90 min, clamped to the deployment cap of 60" in caplog.text
+
+
+def test_submit_job_resources_cpu(tmp_path, monkeypatch):
+    """Submit forwards CPU and memory and allocates no GPU for a zero request."""
+    repo = make_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD")
+    image = tmp_path / "img.sqsh"
+    image.touch()
+    executor = SlurmExecutor(
+        "minerva", container_image=str(image), job_cpus=4, job_memory=16
+    )
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+    job_envs: list[dict] = []
+
+    def fake_run(args, **kwargs):
+        if args[0] in ("sbatch", "squeue", "sacct", "scancel"):
+            calls.append(list(args))
+            if args[0] == "sbatch":
+                job_envs.append(kwargs["env"])
+            stdout = "424242\n" if args[0] == "sbatch" else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("faberon.executor.slurm.subprocess.run", fake_run)
+    monkeypatch.delenv("NVIDIA_VISIBLE_DEVICES", raising=False)
+    request = SubmitRequest(
+        argv=["python3", "train.py"],
+        submission_key="k1",
+        walltime=10,
+        gpus=0,
+        output_path=str(repo / ".faberon" / "k1.out"),
+        cwd=str(repo),
+        sha=sha,
+    )
+
+    result = executor.submit(request)
+
+    assert result.gpus == 0
+    sbatch = next(c for c in calls if c[0] == "sbatch")
+    assert "--cpus-per-task=4" in sbatch
+    assert "--mem=16G" in sbatch
+    assert not any(arg.startswith("--gres=") for arg in sbatch)
+    assert not any("NVIDIA_VISIBLE_DEVICES" in arg for arg in sbatch)
+    assert "NVIDIA_VISIBLE_DEVICES" not in job_envs[0]
 
 
 def test_submit_uv_cache(tmp_path, monkeypatch):

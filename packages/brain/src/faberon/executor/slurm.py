@@ -127,6 +127,8 @@ def _render_sbatch(
     cwd: str,
     output: str | None = None,
     gpus: int = 1,
+    cpus: int = -1,
+    memory: int = -1,
     time_limit: int,
     home: str | None = None,
     container: ContainerSpec | None = None,
@@ -136,10 +138,14 @@ def _render_sbatch(
         "--parsable",
         f"--account={account}",
         f"--job-name={job_name}",
-        f"--gres=gpu:{gpus}",
-        f"--time={time_limit}",
-        f"--chdir={cwd}",
     ]
+    if gpus > 0:
+        args.append(f"--gres=gpu:{gpus}")
+    if cpus > 0:
+        args.append(f"--cpus-per-task={cpus}")
+    if memory > 0:
+        args.append(f"--mem={memory}G")
+    args += [f"--time={time_limit}", f"--chdir={cwd}"]
     if output is not None:
         args.append(f"--output={output}")
     drop_network = container is not None
@@ -217,6 +223,8 @@ class SlurmExecutor:
         container_image: str,
         max_gpus: int | None = None,
         max_walltime: int | None = None,
+        job_cpus: int = -1,
+        job_memory: int = -1,
     ) -> None:
         # jobs always run in the container.
         image = Path(container_image).expanduser()
@@ -226,6 +234,8 @@ class SlurmExecutor:
         self._container_image = str(image)
         self._max_gpus = max_gpus
         self._max_walltime = max_walltime
+        self._job_cpus = job_cpus
+        self._job_memory = job_memory
 
     def _get_effective_walltime(self, request: SubmitRequest) -> int:
         """Clamp the request's walltime to the deployment-side cap, if set."""
@@ -299,6 +309,8 @@ class SlurmExecutor:
                 cwd=request.cwd,
                 output=request.output_path,
                 gpus=gpus,
+                cpus=self._job_cpus,
+                memory=self._job_memory,
                 time_limit=walltime,
                 home=env.get("HOME"),
                 container=container,
