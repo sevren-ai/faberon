@@ -465,7 +465,10 @@ def create_app_local(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: local executor from the config file."""
     executor = LocalExecutor(config.state_dir(), max_walltime=config.max_time())
     return create_app(
-        executor=executor, auth_token=config.api_token(), no_recover=no_recover
+        executor=executor,
+        auth_token=config.api_token(),
+        no_recover=no_recover,
+        max_gpus=config.max_gpus(raise_on_none=True),
     )
 
 

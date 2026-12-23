@@ -48,15 +48,15 @@ _PROMPTED_SETTINGS = [
 
 def _get_required_settings(executor_name: str | None) -> list[str]:
     """Every key that should be in the config."""
-    required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
+    required = [
+        *_PROMPTED_SETTINGS,
+        *_UNPROMPTED_SETTINGS,
+        "max_gpus",
+        "job_cpus",
+        "job_memory",
+    ]
     if executor_name == "slurm":
-        required += [
-            "api_token",
-            "slurm_account",
-            "max_gpus",
-            "job_cpus",
-            "job_memory",
-        ]
+        required += ["api_token", "slurm_account"]
     return required
 
 
@@ -82,6 +82,22 @@ def _print_chat_install_guidance() -> None:
 def _ask(label: str, **kwargs):
     """A prefixed wizard question"""
     return typer.prompt(f" - {label}", **kwargs)
+
+
+def _detect_local_gpus() -> int:
+    """Count visible NVIDIA devices, returning zero when detection fails."""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return 0
+    if result.returncode != 0:
+        return 0
+    return sum(bool(line.strip()) for line in result.stdout.splitlines())
 
 
 app = typer.Typer(
@@ -637,10 +653,17 @@ def init(
     else:
         values.pop("slurm_account", None)
         values.pop("slurm_gpus", None)
-        values.pop("max_gpus", None)
-        values.pop("job_cpus", None)
-        values.pop("job_memory", None)
         values.pop("readonly_root", None)
+        for key, default in (("job_cpus", 1), ("job_memory", 4)):
+            if key not in existing:
+                added.append(key)
+            values[key] = int(existing.get(key, default))
+        gpu_default = existing.get("max_gpus")
+        if gpu_default is None:
+            gpu_default = _detect_local_gpus()
+        values["max_gpus"] = _ask(
+            "Max GPUs per job", type=int, default=int(gpu_default)
+        )
 
     while True:
         root_input = _ask(

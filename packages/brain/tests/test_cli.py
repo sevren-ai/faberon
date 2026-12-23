@@ -166,7 +166,7 @@ def _stamped_allowlist() -> str:
 
 
 # Executor-agnostic serve behavior runs against both executors.
-_SERVE_LOCAL = 'executor = "local"\n'
+_SERVE_LOCAL = 'executor = "local"\nmax_gpus = 0\njob_cpus = 1\njob_memory = 4\n'
 _SERVE_SLURM = (
     'executor = "slurm"\napi_token = "tok"\nslurm_account = "acct"\n'
     "max_gpus = 0\njob_cpus = -1\njob_memory = -1\n"
@@ -435,7 +435,7 @@ def test_image_build_packaged_name(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 def test_serve_executor_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The executor comes from the config file."""
-    captured = _serve_setup(tmp_path, monkeypatch, 'executor = "local"\n')
+    captured = _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 0
     assert captured["args"][0].func is create_app_local
@@ -494,6 +494,7 @@ def _init_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli, "_POSTGRES_ENV_PATH", tmp_path / "postgres.env")
     monkeypatch.setattr(cli, "_probe_db", lambda url: None)
     monkeypatch.setattr(cli, "_ensure_schema", lambda url, migrate=False: None)
+    monkeypatch.setattr(cli, "_detect_local_gpus", lambda: 0)
     return config_file
 
 
@@ -506,7 +507,7 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
         'export FABERON_PG_PREFIX="/x"\n'
         'export FABERON_PG_URL="postgres://someuser:secret123@localhost:13579/faberon"\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert (
@@ -520,7 +521,9 @@ def test_init_db_default_from_postgres_env(tmp_path, monkeypatch: pytest.MonkeyP
 def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A provider without a credential prompt gets a note, not silence."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n\n")
+    result = runner.invoke(
+        cli.app, ["init"], input="\nanthropic:claude-x\nlocal\n\n\n\n"
+    )
     assert result.exit_code == 0
     assert "add the credentials needed for 'anthropic'" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -531,8 +534,9 @@ def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """init writes a complete config file and never echoes the API key."""
     config_file = _init_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "_detect_local_gpus", lambda: 2)
     result = runner.invoke(
-        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n\n"
+        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n\n\n"
     )
     assert result.exit_code == 0
     # The key is never echoed to the terminal.
@@ -541,6 +545,9 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["database_url"] == "postgres:///faberon"
     assert data["model"] == "openrouter:x/y"
     assert data["executor"] == "local"
+    assert data["max_gpus"] == 2
+    assert data["job_cpus"] == 1
+    assert data["job_memory"] == 4
     assert data["api_token"]
     assert data["env"] == {"OPENROUTER_API_KEY": "sk-test"}
     # The file is written complete: every defaulted setting is spelled out.
@@ -626,7 +633,7 @@ def test_init_slurm_offers_image_build(tmp_path, monkeypatch: pytest.MonkeyPatch
 def test_init_defaults_to_local(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """Without sbatch, init defaults to the local executor."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
@@ -638,7 +645,7 @@ def test_init_no_pyxis(tmp_path, monkeypatch):
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setattr(cli.shutil, "which", lambda cmd: "/usr/bin/sbatch")
     monkeypatch.setattr(slurm_mod, "pyxis_available", lambda: False)
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\n\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["executor"] == "local"
@@ -652,7 +659,7 @@ def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPat
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
         '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["command_allowlist"] == [{"program": "python", "flags": ["-I"]}]
@@ -662,11 +669,11 @@ def test_init_existing_command_allowlist(tmp_path, monkeypatch: pytest.MonkeyPat
 def test_init_stamps_fresh_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A fresh default allowlist is stamped; a stamped table stays silent."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["command_allowlist_stamp"] == cli.config.COMMAND_ALLOWLIST_STAMP
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "command_allowlist changed" not in result.output
 
@@ -678,7 +685,7 @@ def test_init_allowlist_notes(tmp_path, monkeypatch: pytest.MonkeyPatch):
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
         '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "command_allowlist changed" in result.output
     assert "python.flags" in result.output
@@ -700,7 +707,7 @@ def test_init_allowlist_reviewed_stamp_silences(
         f'command_allowlist_stamp = "{stamp}"\n'
         '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "command_allowlist changed" not in result.output
     data = tomllib.loads(config_file.read_text())
@@ -722,7 +729,7 @@ def test_init_pristine_allowlist_offers_replacement(
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
         '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "Replace your command_allowlist" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -765,7 +772,7 @@ def test_init_unstamped_copy_of_defaults_is_pristine(
         },
         {},
     )
-    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="y\n\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "Replace your command_allowlist" in result.output
     data = tomllib.loads(config_file.read_text())
@@ -781,7 +788,7 @@ def test_init_edited_allowlist_gets_no_prompt(
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
         '[[command_allowlist]]\nprogram = "greet"\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "command_allowlist changed" in result.output
     assert "Replace your command_allowlist" not in result.output
@@ -794,7 +801,7 @@ def test_init_reset_allowlist(tmp_path, monkeypatch: pytest.MonkeyPatch):
         'api_token = "tok"\nmodel = "m"\nexecutor = "local"\n'
         '[[command_allowlist]]\nprogram = "greet"\n'
     )
-    result = runner.invoke(cli.app, ["init", "--reset-allowlist"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init", "--reset-allowlist"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     assert "Replace your command_allowlist" not in result.output
     data = tomllib.loads(config_file.read_text())
@@ -807,7 +814,7 @@ def test_init_root_custom_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file = _init_env(tmp_path, monkeypatch)
     repos = tmp_path / "repos"
     repos.mkdir()
-    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n{repos}\n")
+    result = runner.invoke(cli.app, ["init"], input=f"\ntest-model\nlocal\n\n{repos}\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(repos.resolve())
@@ -817,7 +824,7 @@ def test_init_root_missing_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A missing directory is rejected and the prompt retries."""
     config_file = _init_env(tmp_path, monkeypatch)
     result = runner.invoke(
-        cli.app, ["init"], input=f"\ntest-model\nlocal\n/srv/repos\n{tmp_path}\n"
+        cli.app, ["init"], input=f"\ntest-model\nlocal\n\n/srv/repos\n{tmp_path}\n"
     )
     assert result.exit_code == 0
     assert "does not exist" in result.output
@@ -829,7 +836,7 @@ def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The prompt accepts ~ and stores the resolved absolute path."""
     config_file = _init_env(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n~\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n~\n")
     assert result.exit_code == 0
     data = tomllib.loads(config_file.read_text())
     assert data["experiment_root"] == str(tmp_path.resolve())
@@ -841,7 +848,7 @@ def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
     config_file.write_text(
         'api_token = "keep-me"\nmodel = "test-model"\nexecutor = "local"\n'
     )
-    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
     assert "filled in new settings:" in result.output
@@ -866,7 +873,7 @@ def test_init_creates_missing_database(tmp_path, monkeypatch: pytest.MonkeyPatch
         probed["err"] = None
 
     monkeypatch.setattr(cli, "_create_db", fake_create)
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n\n")
     assert result.exit_code == 0
     assert calls == ["postgres:///faberon"]
     assert "creating database" in result.output
@@ -961,7 +968,7 @@ def test_init_migrates_outdated_schema(tmp_path, monkeypatch: pytest.MonkeyPatch
         "_ensure_schema",
         lambda url, migrate=False: calls.append(migrate) or None,
     )
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n\n")
     assert result.exit_code == 0
     assert calls == [True]
 
@@ -973,7 +980,7 @@ def test_init_missing_required_setting(tmp_path, monkeypatch: pytest.MonkeyPatch
         cli, "_PROMPTED_SETTINGS", [*cli._PROMPTED_SETTINGS, "ghost_setting"]
     )
     # The wizard completes; the end-of-init check fires before the write.
-    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n")
+    result = runner.invoke(cli.app, ["init"], input="\ntest-model\nlocal\n\n\n\n")
     assert result.exit_code == 2
     assert "init did not set ghost_setting" in result.output
     assert not config_file.exists()
