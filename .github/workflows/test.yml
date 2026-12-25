@@ -11,24 +11,14 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: packages/brain
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          # The test suite creates faberon_test on startup
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +28,54 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.14"
+      # OS-specific postgres
+      - name: Start Postgres on Linux
+        if: runner.os == 'Linux'
+        run: |
+          docker run --detach --name postgres \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD=postgres \
+            --publish 5432:5432 \
+            postgres:17
+          for _ in {1..30}; do
+            if docker exec postgres pg_isready --username=postgres; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
+      - name: Start Postgres on macOS
+        if: runner.os == 'macOS'
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install postgresql@17
+          pg_bin="$(brew --prefix postgresql@17)/bin"
+          echo "$pg_bin" >> "$GITHUB_PATH"
+          data_dir="$RUNNER_TEMP/faberon-postgres"
+          password_file="$RUNNER_TEMP/faberon-postgres-password"
+          log_file="$RUNNER_TEMP/faberon-postgres.log"
+          printf 'postgres\n' > "$password_file"
+          "$pg_bin/initdb" \
+            --pgdata="$data_dir" \
+            --username=postgres \
+            --pwfile="$password_file" \
+            --auth-local=trust \
+            --auth-host=scram-sha-256
+          "$pg_bin/pg_ctl" \
+            --pgdata="$data_dir" \
+            --log="$log_file" \
+            --options="-h 127.0.0.1 -p 5432" \
+            start
+          for _ in {1..30}; do
+            if "$pg_bin/pg_isready" --host=127.0.0.1 --port=5432 --username=postgres; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$log_file"
+          exit 1
       - run: uv sync --locked
       - name: Write the Faberon config file
         working-directory: .
