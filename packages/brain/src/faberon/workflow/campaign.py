@@ -126,7 +126,12 @@ class CampaignRunner:
                     reason = StopReason.CANCELLED
                     self._end(setup, reason, exp_done, gpu_h, actor=Actor.HUMAN)
                     return reason.value
-                if gpu_h >= plan.budget_gpu_hours and exp_done > 0:
+                # check budget exhaustion
+                if (
+                    plan.budget_gpu_hours > 0
+                    and gpu_h >= plan.budget_gpu_hours
+                    and exp_done > 0
+                ):
                     self._end(setup, StopReason.BUDGET_EXHAUSTED, exp_done, gpu_h)
                     return StopReason.BUDGET_EXHAUSTED.value
                 if exp_done >= plan.max_experiments:

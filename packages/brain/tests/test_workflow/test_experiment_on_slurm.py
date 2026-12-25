@@ -282,6 +282,7 @@ def test_experiment_on_slurm(dbos, tmp_path, container_image):
             walltime=10,
             index=1,
             sha=sha,
+            gpus=0,
         )
     )
     log = tmp_path / ".faberon" / f"{submission_key}.out"

@@ -120,8 +120,9 @@ def _derive_successor_plan(
     limits, its baseline reseeded from the best kept metric."""
     plan = info.campaign.plan
     best_metric = info.progress.best_metric
-    return plan.model_copy(
-        update={
+    return ResearchPlan.model_validate(
+        {
+            **plan.model_dump(),
             "budget_gpu_hours": budget_gpu_hours,
             "max_experiments": max_experiments,
             "baseline": best_metric if best_metric is not None else plan.baseline,
@@ -215,7 +216,7 @@ def _launch_campaign(
             status_code=422,
             detail=(
                 f"plan requests {plan.gpus} GPUs per job, "
-                f"but this deployment caps jobs at {max_gpus} (slurm_gpus)"
+                f"but this deployment caps jobs at {max_gpus} (max_gpus)"
             ),
         )
 
@@ -446,12 +447,14 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: Slurm executor from the config file."""
     account = config.slurm_account(raise_on_none=True)
     token = config.api_token(raise_on_none=True)
-    gpus = config.slurm_gpus(raise_on_none=True)
+    gpus = config.max_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
         container_image=config.container_image(),
         max_gpus=gpus,
         max_walltime=config.max_time(),
+        job_cpus=config.job_cpus(),
+        job_memory=config.job_memory(),
     )
     return create_app(
         executor=executor, auth_token=token, no_recover=no_recover, max_gpus=gpus
@@ -462,7 +465,10 @@ def create_app_local(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: local executor from the config file."""
     executor = LocalExecutor(config.state_dir(), max_walltime=config.max_time())
     return create_app(
-        executor=executor, auth_token=config.api_token(), no_recover=no_recover
+        executor=executor,
+        auth_token=config.api_token(),
+        no_recover=no_recover,
+        max_gpus=config.max_gpus(raise_on_none=True),
     )
 
 
@@ -497,11 +503,14 @@ def _register_routes(app: FastAPI) -> None:
         predecessor, info = _get_predecessor(
             ledger, campaign_id, raise_when_active=True
         )
-        plan = _derive_successor_plan(
-            info,
-            budget_gpu_hours=body.budget_gpu_hours,
-            max_experiments=body.max_experiments,
-        )
+        try:
+            plan = _derive_successor_plan(
+                info,
+                budget_gpu_hours=body.budget_gpu_hours,
+                max_experiments=body.max_experiments,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
         succession_sha = get_best_kept_sha(ledger, predecessor)
         lineage = Predecessor(campaign_id=campaign_id, sha=succession_sha)
         return _launch_campaign(

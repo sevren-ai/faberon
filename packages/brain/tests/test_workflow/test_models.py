@@ -2,6 +2,8 @@
 
 import uuid
 
+import pytest
+
 from faberon.schema.plan import Command
 from faberon.workflow.models import ExperimentSetup
 from faberon.workflow.runtime import _normalize_setup
@@ -40,3 +42,11 @@ def test_pickled_legacy_instance():
     assert restored.command == Command(program="uv", args=["run", "train.py"])
     # An already-structured setup passes through untouched.
     assert _normalize_setup(setup) is setup
+
+
+def test_experiment_setup_zero_gpus():
+    """CPU-only experiment checkpoints are valid; negative counts are not."""
+    setup = ExperimentSetup.model_validate(_setup_dict(gpus=0))
+    assert setup.gpus == 0
+    with pytest.raises(ValueError):
+        ExperimentSetup.model_validate(_setup_dict(gpus=-1))
