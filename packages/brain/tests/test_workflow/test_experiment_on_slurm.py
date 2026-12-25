@@ -10,7 +10,6 @@ to completion, metric parse, judgment, and ledger recording.
 """
 
 import os
-import shutil
 import subprocess
 import uuid
 from collections.abc import Iterator
@@ -65,7 +64,7 @@ def dbos() -> Iterator[None]:
 
 @pytest.fixture(scope="module")
 def cuda_image() -> str:
-    """A CUDA-capable deployment image (nvcc present) on the shared fs."""
+    """The CUDA deployment image on the shared fs, verified by the test job."""
     override = os.environ.get("FABERON_TEST_CUDA_IMAGE")
     image = (
         Path(override).expanduser()
@@ -76,33 +75,6 @@ def cuda_image() -> str:
         pytest.skip(
             f"no CUDA image at {image}: build it with `faberon image build "
             "--containerfile Containerfile.python-cuda`"
-        )
-    if not shutil.which("enroot"):
-        pytest.skip("no enroot on the login node")
-    name = f"cuda-probe-{uuid.uuid4().hex[:8]}"
-    env = {**os.environ, "NVIDIA_VISIBLE_DEVICES": "void"}
-    env["PATH"] = f"{Path.home()}/.local/bin:{env['PATH']}"
-    create = subprocess.run(
-        ["enroot", "create", "-n", name, str(image)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    if create.returncode != 0:
-        pytest.skip(f"cannot extract {image}: {create.stderr.strip()}")
-    try:
-        probe = subprocess.run(
-            ["enroot", "start", "--root", name, "nvcc", "--version"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-    finally:
-        subprocess.run(["enroot", "remove", "-f", name], capture_output=True, env=env)
-    if probe.returncode != 0:
-        pytest.skip(
-            f"no nvcc in {image}: build the CUDA variant with `faberon image "
-            "build --containerfile Containerfile.python-cuda`"
         )
     return str(image)
 
