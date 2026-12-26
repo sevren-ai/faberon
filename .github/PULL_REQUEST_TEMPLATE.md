@@ -32,8 +32,8 @@ Paste the full output, including the summary line, for example:
 ```
 collected 430 items / 418 deselected / 12 selected
 
-tests/test_cli.py ...                                [ 16%]
-tests/test_executor/test_slurm_integration.py .....  [ 66%]
+tests/test_cli.py ..                                 [ 16%]
+tests/test_executor/test_slurm_integration.py ...... [ 66%]
 tests/test_workflow/test_experiment_on_slurm.py ...  [ 91%]
 tests/test_workflow/test_proposer_llm.py .           [100%]
 
