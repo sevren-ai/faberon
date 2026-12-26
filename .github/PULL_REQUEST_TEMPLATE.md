@@ -25,19 +25,19 @@ Every PR must run the cluster-only tests on a Slurm login node (Slurm job submis
 
 Run on the login node:
 
-    bash scripts/test/cluster.sh
+    bash scripts/test/cluster.sh --cuda
 
 Paste the full output, including the summary line, for example:
 
 ```
-collected 191 items / 181 deselected / 10 selected
+collected 430 items / 418 deselected / 12 selected
 
-tests/test_cli.py ...                                [ 30%]
-tests/test_executor/test_slurm_integration.py .....  [ 80%]
-tests/test_workflow/test_experiment_on_slurm.py .    [ 90%]
+tests/test_cli.py ..                                 [ 16%]
+tests/test_executor/test_slurm_integration.py ...... [ 66%]
+tests/test_workflow/test_experiment_on_slurm.py ...  [ 91%]
 tests/test_workflow/test_proposer_llm.py .           [100%]
 
-10 passed, 181 deselected in 41.36s
+12 passed, 418 deselected in 342.42s
 Cluster tests passed.
 ```
 
