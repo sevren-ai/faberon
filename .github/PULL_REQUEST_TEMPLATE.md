@@ -34,14 +34,14 @@ You can also include the CUDA test, though this will take several more minutes:
 Paste the full output, including the summary line, for example:
 
 ```
-collected 430 items / 418 deselected / 12 selected
+collected 412 items / 400 deselected / 12 selected
 
 tests/test_cli.py ..                                 [ 16%]
 tests/test_executor/test_slurm_integration.py ...... [ 66%]
-tests/test_workflow/test_experiment_on_slurm.py ...  [ 91%]
+tests/test_workflow/test_experiment_on_slurm.py s..  [ 91%]
 tests/test_workflow/test_proposer_llm.py .           [100%]
 
-12 passed, 418 deselected in 342.42s
+11 passed, 1 skipped, 400 deselected in 342.42s
 Cluster tests passed.
 ```
 
