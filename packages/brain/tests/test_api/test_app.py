@@ -1,6 +1,7 @@
 """HTTP API tests. Require Postgres (``postgres`` marker)."""
 
 import json
+import tempfile
 import threading
 import time
 import uuid
@@ -416,7 +417,7 @@ class LiveServer:
 
 
 @pytest.fixture
-def live_server(tmp_path, repo) -> Iterator[LiveServer]:
+def live_server(repo) -> Iterator[LiveServer]:
     """Serve the app over real HTTP on a Unix domain socket."""
     DBOS.destroy()
 
@@ -428,38 +429,39 @@ def live_server(tmp_path, repo) -> Iterator[LiveServer]:
     )
     _reset_databases()
 
-    socket_path = tmp_path / "state" / "faberon.sock"
-    socket_path.parent.mkdir(mode=0o700)
+    # macOS pytest paths exceed its shorter AF_UNIX path limit.
+    with tempfile.TemporaryDirectory(prefix="faberon-api-", dir="/tmp") as socket_dir:
+        socket_path = Path(socket_dir) / "faberon.sock"
 
-    # A short graceful-shutdown window keeps the test fast
-    shutdown_timeout = 2
-    server_config = uvicorn.Config(
-        app,
-        uds=str(socket_path),
-        log_level="warning",
-        timeout_graceful_shutdown=shutdown_timeout,
-    )
-    server = uvicorn.Server(server_config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if time.monotonic() > deadline:
-            raise RuntimeError("uvicorn did not start in time")
-        time.sleep(0.05)
+        # A short graceful-shutdown window keeps the test fast
+        shutdown_timeout = 2
+        server_config = uvicorn.Config(
+            app,
+            uds=str(socket_path),
+            log_level="warning",
+            timeout_graceful_shutdown=shutdown_timeout,
+        )
+        server = uvicorn.Server(server_config)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if time.monotonic() > deadline:
+                raise RuntimeError("uvicorn did not start in time")
+            time.sleep(0.05)
 
-    yield LiveServer(
-        socket_path=str(socket_path),
-        executor=executor,
-        repo_path=str(repo),
-        server=server,
-        thread=thread,
-        shutdown_timeout=shutdown_timeout,
-    )
+        yield LiveServer(
+            socket_path=str(socket_path),
+            executor=executor,
+            repo_path=str(repo),
+            server=server,
+            thread=thread,
+            shutdown_timeout=shutdown_timeout,
+        )
 
-    server.should_exit = True
-    thread.join(timeout=10)
-    DBOS.destroy()
+        server.should_exit = True
+        thread.join(timeout=10)
+        DBOS.destroy()
 
 
 def _read_sse_until(client: httpx2.Client, path: str, marker: str) -> list[str]:
