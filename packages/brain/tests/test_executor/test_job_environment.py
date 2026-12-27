@@ -12,6 +12,7 @@ cluster-only.
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from faberon.executor.snapshot import export_snapshot
 
 from ..conftest import _git, make_repo
 
+_JOB_PYTHON = sys.executable
 _PYPROJECT = (
     '[project]\nname = "exp"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n'
     'dependencies = ["packaging>=23"]\n'
@@ -36,6 +38,8 @@ _PACKAGED_PYPROJECT = (
 
 
 def _has_network_namespace() -> bool:
+    if shutil.which("unshare") is None:
+        return False
     result = subprocess.run(["unshare", "-n", "true"], capture_output=True)
     return result.returncode == 0
 
@@ -61,7 +65,7 @@ def _run_in_job_env(
                 "--no-install-project",
                 "--link-mode=copy",
                 "--python",
-                "/usr/bin/python3",
+                _JOB_PYTHON,
             ],
             cwd=snapshot,
             check=True,
@@ -73,7 +77,7 @@ def _run_in_job_env(
         argv,
         drop_network=True,
         uv_cache_dir=str(scratch / ".uv-cache"),
-        uv_python="/usr/bin/python3",
+        uv_python=_JOB_PYTHON,
     )
     if not _has_network_namespace():
         # The network drop is unit-tested separately; it is not what these
@@ -90,8 +94,8 @@ def _run_in_job_env(
 
 def test_uv_plan_command_runs_in_the_job_environment(tmp_path):
     """A .python-version file cannot trigger an interpreter download."""
-    if shutil.which("uv") is None or not Path("/usr/bin/python3").exists():
-        pytest.skip("the dependency sync needs uv and /usr/bin/python3")
+    if shutil.which("uv") is None:
+        pytest.skip("the dependency sync needs uv")
     repo = make_repo(tmp_path)
     (repo / "pyproject.toml").write_text(_PYPROJECT)
     (repo / "train.py").write_text(
@@ -111,8 +115,8 @@ def test_uv_plan_command_runs_in_the_job_environment(tmp_path):
 
 def test_uv_plan_command_packaged_repo(tmp_path):
     """A [build-system] repo syncs deps-only; the job runs `uv run --no-sync`."""
-    if shutil.which("uv") is None or not Path("/usr/bin/python3").exists():
-        pytest.skip("the dependency sync needs uv and /usr/bin/python3")
+    if shutil.which("uv") is None:
+        pytest.skip("the dependency sync needs uv")
     repo = make_repo(tmp_path)
     (repo / "pyproject.toml").write_text(_PACKAGED_PYPROJECT)
     (repo / "tlib").mkdir()
