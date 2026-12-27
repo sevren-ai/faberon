@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shlex
+import signal
 import subprocess
 import time
 import uuid
@@ -239,6 +240,26 @@ def test_walltime_kills_group(executor: LocalExecutor, tmp_path):
     job_id, child_pid = _submit_orphaning_wrapper(executor, tmp_path)
     _expire_deadline(tmp_path / "state", job_id)
     assert executor.get_status(job_id).state == JobState.FAILED
+    assert _wait_for_death(child_pid)
+
+
+def test_walltime_kill_permission(
+    executor: LocalExecutor, tmp_path, monkeypatch, caplog
+):
+    """A failed cleanup signal after leader exit does not abort finalization."""
+    real_killpg = os.killpg
+
+    def killpg_with_permission_error(pid, sig):
+        if sig == signal.SIGKILL:
+            raise PermissionError(1, "Operation not permitted")
+        real_killpg(pid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg_with_permission_error)
+    job_id, child_pid = _submit_orphaning_wrapper(executor, tmp_path)
+    _expire_deadline(tmp_path / "state", job_id)
+    with caplog.at_level(logging.WARNING, logger="faberon.executor.local"):
+        assert executor.get_status(job_id).state == JobState.FAILED
+    assert "could not signal process group" in caplog.text
     assert _wait_for_death(child_pid)
 
 
