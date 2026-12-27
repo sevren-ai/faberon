@@ -180,7 +180,16 @@ class LocalExecutor:
         record = {**record, "timed_out": True}
         _signal_tree(pid, signal.SIGTERM)
         rc = _wait_pid(pid, timeout=_TERM_GRACE_S, process=process)
-        _signal_tree(pid, signal.SIGKILL)
+        try:
+            _signal_tree(pid, signal.SIGKILL)
+        except PermissionError:
+            if rc is None:
+                raise
+            # Cleanup after leader exit is best-effort. EPERM can describe a
+            # dead group or live members that cannot be signalled.
+            logger.warning(
+                "could not signal process group %d after its leader exited", pid
+            )
         if rc is None:
             rc = _wait_pid(pid, timeout=_WAIT_EXIT_TIMEOUT_S, process=process)
         return self._finalize(record, rc)
