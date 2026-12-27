@@ -25,6 +25,10 @@ Every PR must run the cluster-only tests on a Slurm login node (Slurm job submis
 
 Run on the login node:
 
+    bash scripts/test/cluster.sh
+
+You can also include the CUDA test, though this will take several more minutes:
+
     bash scripts/test/cluster.sh --cuda
 
 Paste the full output, including the summary line, for example:
