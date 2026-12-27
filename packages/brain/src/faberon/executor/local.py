@@ -62,6 +62,7 @@ class LocalExecutor:
         self._dir = Path(state_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._max_walltime = max_walltime
+        self._processes: dict[int, subprocess.Popen[bytes]] = {}
 
     def _get_effective_walltime(self, request: SubmitRequest) -> int:
         """Clamp the request's walltime to the deployment-side cap, if set."""
@@ -144,6 +145,7 @@ class LocalExecutor:
                 env=env,
                 cwd=request.cwd,
             )
+        self._processes[proc.pid] = proc
         return {
             "job_id": job_id,
             "submission_key": request.submission_key,
@@ -164,7 +166,7 @@ class LocalExecutor:
     def _poll(self, record: dict[str, Any]) -> dict[str, Any]:
         """Advance a running record: harvest exit, enforce walltime."""
         pid = record["pid"]
-        rc = _wait_pid(pid, timeout=0.0)
+        rc = _wait_pid(pid, timeout=0.0, process=self._processes.get(pid))
         if rc is not None:
             return self._finalize(record, rc)
         if time.time() >= record["deadline"]:
@@ -174,19 +176,23 @@ class LocalExecutor:
     def _expire(self, record: dict[str, Any]) -> dict[str, Any]:
         """End a job past its walltime: SIGTERM, a grace period to clean up, SIGKILL."""
         pid = record["pid"]
+        process = self._processes.get(pid)
         record = {**record, "timed_out": True}
         _signal_tree(pid, signal.SIGTERM)
-        rc = _wait_pid(pid, timeout=_TERM_GRACE_S)
+        rc = _wait_pid(pid, timeout=_TERM_GRACE_S, process=process)
         _signal_tree(pid, signal.SIGKILL)
         if rc is None:
-            rc = _wait_pid(pid, timeout=_WAIT_EXIT_TIMEOUT_S)
+            rc = _wait_pid(pid, timeout=_WAIT_EXIT_TIMEOUT_S, process=process)
         return self._finalize(record, rc)
 
     def _settle(self, record: dict[str, Any], *, cancelled: bool) -> dict[str, Any]:
         """Reap a process we just signalled and finalize its record."""
         record = dict(record)
         record["cancelled"] = cancelled
-        rc = _wait_pid(record["pid"], timeout=_WAIT_EXIT_TIMEOUT_S)
+        pid = record["pid"]
+        rc = _wait_pid(
+            pid, timeout=_WAIT_EXIT_TIMEOUT_S, process=self._processes.get(pid)
+        )
         return self._finalize(record, rc)
 
     def _finalize(
@@ -196,6 +202,7 @@ class LocalExecutor:
         record["exit_code"] = exit_code
         record["end_time"] = time.time()
         self._write_record(self._get_record_path(record["job_id"]), record)
+        self._processes.pop(record["pid"], None)
         return record
 
     def _to_info(self, record: dict[str, Any]) -> JobInfo:
@@ -225,23 +232,30 @@ class LocalExecutor:
         os.replace(tmp, path)
 
 
-def _wait_pid(pid: int, timeout: float) -> int | None:
-    """Wait for a job pid, returning its exit code, or None if still running.
+def _wait_pid(
+    pid: int, timeout: float, *, process: subprocess.Popen[bytes] | None = None
+) -> int | None:
+    """Wait for a job, returning its exit code, or None if still running.
 
-    The pid may not be our child after a brain restart; a live one then reads
-    as still running. Returns 0 when the process is gone but no longer
-    waitable (already reaped by a prior wait, or not our child), since its
-    true code is unrecoverable.
+    A Popen handle preserves the code if subprocess bookkeeping reaps the
+    child. After a restart only the pid is available, and a live non-child
+    reads as still running. Returns 0 when a pid is gone but no longer
+    waitable, since its true code is unrecoverable.
     """
     deadline = time.monotonic() + timeout
     while True:
-        try:
-            wpid, status = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            # The job may still be running.
-            wpid, status = 0, 0
-        if wpid == pid:
-            return _status_to_exit_code(status)
+        if process is not None:
+            rc = process.poll()
+            if rc is not None:
+                return 128 - rc if rc < 0 else rc
+        else:
+            try:
+                wpid, status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                # The job may still be running.
+                wpid, status = 0, 0
+            if wpid == pid:
+                return _status_to_exit_code(status)
         if not _is_pid_alive(pid):
             # Gone but not waitable (e.g. reaped elsewhere).
             return 0
