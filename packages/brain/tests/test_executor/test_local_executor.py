@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shlex
+import subprocess
 import time
 import uuid
 
@@ -111,6 +112,22 @@ def test_failure(executor: LocalExecutor):
     info = _wait_terminal(executor, job_id)
     assert info.state == JobState.FAILED
     assert info.exit_code != 0
+
+
+def test_failure_after_child_is_reaped(executor: LocalExecutor, monkeypatch):
+    """A child reaped before the first status poll retains its failure code."""
+    real_popen = subprocess.Popen
+
+    def spawn_reaped(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        process.wait()
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", spawn_reaped)
+    job_id = executor.submit(_request("false", _key())).job_id
+    info = _wait_terminal(executor, job_id)
+    assert info.state == JobState.FAILED
+    assert info.exit_code == 1
 
 
 def test_log_file_is_owner_only(executor: LocalExecutor, tmp_path):
