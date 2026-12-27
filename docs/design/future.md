@@ -27,6 +27,10 @@ The deployment image is one per Faberon server today (`container_image`), built 
 - **Image inspection and selection UX.** `faberon image show` could report the configured path, source Containerfile and hash, current/stale status, and CUDA capability. Init could report an existing image and offer an explicit CPU/CUDA build choice instead of only discussing the image when none exists.
 - [ ] Infrastructure failure classification: interpreter, mount, image, and toolchain failures pause the campaign with an actionable error. They never count as discarded experiments, consume the experiment cap, or trigger another LLM proposal.
 
+## Cluster-side guardrails
+
+- **Slurm account QoS limits.** Document and, where possible, enforce limits on per-job and aggregate GPUs, walltime, and concurrent jobs. Faberon's application-side caps can be bypassed by a compromised control plane. Scheduler-enforced limits would bound consumption to an auditable slice of the allocation. This needs site-specific policy decisions and Slurm administrator access.
+
 ## Chat topology
 
 Default is Pi on the login node next to the brain (see [design.md](design.md)).
