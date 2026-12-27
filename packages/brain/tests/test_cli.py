@@ -100,21 +100,33 @@ def test_version_flag():
     assert result.output.strip() == f"faberon {faberon.__version__}"
 
 
-def test_client_requires_token():
-    """Without a token in the config file, the CLI exits with guidance."""
+def test_client_requires_socket_path(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Without a socket path in the config file, the CLI exits with guidance."""
+    monkeypatch.setenv("FABERON_CONFIG", str(tmp_path / "config.toml"))
     result = runner.invoke(cli.app, ["list"])
     assert result.exit_code == 2
     assert "faberon init" in result.output
 
 
-def test_client_reads_token_from_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """The CLI takes the token and URL from the config file."""
+def test_client_reads_socket_path_from_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """The CLI takes its Unix socket path from the config file."""
+    socket_path = tmp_path / "faberon.sock"
     config_file = tmp_path / "config.toml"
-    config_file.write_text('api_token = "file-token"\napi_url = "http://127.0.0.1:1"\n')
+    config_file.write_text(f'socket_path = "{socket_path}"\n')
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
+    captured = {}
+    real_transport = cli.httpx2.HTTPTransport
+
+    def capture_transport(uds):
+        captured["uds"] = uds
+        return real_transport(uds=uds)
+
+    monkeypatch.setattr(cli.httpx2, "HTTPTransport", capture_transport)
     result = runner.invoke(cli.app, ["list"])
-    # Past the token check: fails on the unreachable server instead.
     assert result.exit_code == 1
+    assert captured["uds"] == str(socket_path)
     assert "Cannot reach" in result.output
 
 
@@ -133,12 +145,13 @@ def test_api_error_is_friendly(monkeypatch: pytest.MonkeyPatch):
 
 def test_connection_error_is_friendly(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A down server prints a clear message, not a traceback."""
-    # No mock: the client targets a URL with nothing listening.
+    socket_path = tmp_path / "faberon.sock"
     config_file = tmp_path / "config.toml"
-    config_file.write_text('api_token = "test-token"\napi_url = "http://127.0.0.1:1"\n')
+    config_file.write_text(f'socket_path = "{socket_path}"\n')
     monkeypatch.setenv("FABERON_CONFIG", str(config_file))
     result = runner.invoke(cli.app, ["list"])
     assert result.exit_code == 1
+    assert str(socket_path) in result.output
     assert "Cannot reach" in result.output
     assert "Traceback" not in result.output
 
@@ -146,10 +159,7 @@ def test_connection_error_is_friendly(tmp_path, monkeypatch: pytest.MonkeyPatch)
 _SERVE_CONFIG = (
     'database_url = "postgres:///faberon_test"\n'
     'model = "test-model"\n'
-    'host = "127.0.0.1"\n'
-    "port = 8000\n"
     "proposer_timeout = 600\n"
-    'state_dir = "/tmp/faberon-test-state"\n'
     'experiment_root = "/tmp"\n'
 )
 
@@ -167,9 +177,7 @@ def _stamped_allowlist() -> str:
 
 # Executor-agnostic serve behavior runs against both executors.
 _SERVE_LOCAL = 'executor = "local"\n'
-_SERVE_SLURM = (
-    'executor = "slurm"\napi_token = "tok"\nslurm_account = "acct"\nslurm_gpus = 2\n'
-)
+_SERVE_SLURM = 'executor = "slurm"\nslurm_account = "acct"\nslurm_gpus = 2\n'
 
 
 def _serve_setup(
@@ -183,7 +191,13 @@ def _serve_setup(
     """Write a servable config file and capture the uvicorn invocation."""
     config_file = tmp_path / "config.toml"
     allowlist = _stamped_allowlist() if stamped else _SERVE_ALLOWLIST
-    text = _SERVE_CONFIG + extra_config
+    state_dir = tmp_path / "state"
+    text = (
+        _SERVE_CONFIG
+        + f'state_dir = "{state_dir}"\n'
+        + f'socket_path = "{state_dir / "faberon.sock"}"\n'
+        + extra_config
+    )
     if with_image:
         # The Slurm executor requires a container image; the local one ignores it.
         image = tmp_path / "image.sqsh"
@@ -303,15 +317,15 @@ def test_serve_requires_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "faberon init" in result.output
 
 
-def test_serve_slurm_requires_token_and_account(
+def test_serve_slurm_required_settings(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The Slurm executor needs api_token and slurm_account in the config."""
+    """The Slurm executor needs an account and GPU cap in the config."""
     _serve_setup(tmp_path, monkeypatch, 'executor = "slurm"\n')
     result = runner.invoke(cli.app, ["serve"])
     assert result.exit_code == 2
-    assert "api_token" in result.output
     assert "slurm_account" in result.output
+    assert "slurm_gpus" in result.output
 
 
 def test_serve_slurm_image(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -453,25 +467,35 @@ def test_serve_unknown_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
     "extra_config",
     [_SERVE_LOCAL, _SERVE_SLURM],
 )
-def test_serve_host_port(tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str):
-    """Host and port come from the config file."""
+def test_serve_unix_socket(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, extra_config: str
+):
+    """Uvicorn gets only the configured socket, in a private directory."""
     captured = _serve_setup(tmp_path, monkeypatch, extra_config)
-    runner.invoke(cli.app, ["serve"])
-    assert captured["kwargs"]["host"] == "127.0.0.1"
-    assert captured["kwargs"]["port"] == 8000
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 0
+    socket_path = tmp_path / "state" / "faberon.sock"
+    assert captured["kwargs"]["uds"] == str(socket_path)
+    assert "host" not in captured["kwargs"]
+    assert "port" not in captured["kwargs"]
+    assert (socket_path.parent.stat().st_mode & 0o777) == 0o700
 
+
+def test_serve_socket_must_be_under_state_dir(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A socket outside the private state directory is rejected."""
+    _serve_setup(tmp_path, monkeypatch, _SERVE_LOCAL)
     config_file = tmp_path / "config.toml"
     config_file.write_text(
-        _SERVE_CONFIG.replace('host = "127.0.0.1"', 'host = "0.3.4.2"').replace(
-            "port = 8000", "port = 9000"
+        config_file.read_text().replace(
+            f'socket_path = "{tmp_path}/state/faberon.sock"',
+            f'socket_path = "{tmp_path}/outside.sock"',
         )
-        + extra_config
-        + f'container_image = "{tmp_path}/image.sqsh"\n'
-        + _stamped_allowlist()
     )
-    runner.invoke(cli.app, ["serve"])
-    assert captured["kwargs"]["host"] == "0.3.4.2"
-    assert captured["kwargs"]["port"] == 9000
+    result = runner.invoke(cli.app, ["serve"])
+    assert result.exit_code == 2
+    assert "socket_path must name a socket file under state_dir" in result.output
 
 
 @pytest.mark.parametrize(
@@ -540,11 +564,10 @@ def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["database_url"] == "postgres:///faberon"
     assert data["model"] == "openrouter:x/y"
     assert data["executor"] == "local"
-    assert data["api_token"]
+    assert "api_token" not in data
     assert data["env"] == {"OPENROUTER_API_KEY": "sk-test"}
     # The file is written complete: every defaulted setting is spelled out.
-    assert data["host"] == "127.0.0.1"
-    assert data["port"] == 8000
+    assert data["socket_path"].endswith(".local/share/faberon/faberon.sock")
     assert data["proposer_timeout"] == 600.0
     assert data["state_dir"].endswith(".local/share/faberon")
     assert data["command_allowlist"] == cli.config.DEFAULT_COMMAND_ALLOWLIST
@@ -582,8 +605,8 @@ def test_init_slurm(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["slurm_account"] == "acct01"
     assert data["slurm_gpus"] == 1
     assert data["readonly_root"] == str(tmp_path)
-    assert data["host"] == "127.0.0.1"
-    assert data["port"] == 8000
+    assert data["socket_path"].endswith(".local/share/faberon/faberon.sock")
+    assert "api_token" not in data
     assert "env" not in data
     assert "does not exist" in result.output
     assert "lighter Python" in result.output
@@ -827,21 +850,24 @@ def test_init_root_tilde(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert data["experiment_root"] == str(tmp_path.resolve())
 
 
-def test_init_keeps_existing_token(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Re-running init keeps the token and offers current values as defaults."""
+def test_init_replaces_legacy_api_settings(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Re-running init replaces TCP and bearer settings with a socket path."""
     config_file = _init_env(tmp_path, monkeypatch)
     config_file.write_text(
-        'api_token = "keep-me"\nmodel = "test-model"\nexecutor = "local"\n'
+        'api_token = "keep-me"\napi_url = "http://127.0.0.1:8000"\n'
+        'host = "127.0.0.1"\nport = 8000\n'
+        'model = "test-model"\nexecutor = "local"\n'
     )
     result = runner.invoke(cli.app, ["init"], input="\n\n\n\n\n")
     assert result.exit_code == 0
     # Keys the sparse existing file lacked are reported as filled in.
     assert "filled in new settings:" in result.output
-    assert "  host = 127.0.0.1" in result.output
-    assert "  port = 8000" in result.output
+    assert "  socket_path = " in result.output
     assert "updating existing config" in result.output
     data = tomllib.loads(config_file.read_text())
-    assert data["api_token"] == "keep-me"
+    assert data["socket_path"] == cli.config.DEFAULT_SOCKET_PATH
+    for key in cli._OBSOLETE_SETTINGS:
+        assert key not in data
     assert data["model"] == "test-model"
 
 
