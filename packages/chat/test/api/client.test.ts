@@ -1,13 +1,20 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RequestInit } from "undici";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   FaberonClient,
   loadClientConfig,
 } from "../../src/api/client.js";
 import { makeEvent, makeInfo, samplePlan } from "../fixtures.js";
+
+const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
+vi.mock("undici", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("undici")>();
+  return { ...actual, fetch: fetchMock };
+});
 
 const sampleInfo = makeInfo();
 
@@ -22,69 +29,59 @@ function writeConfig(contents: string): string {
 }
 
 describe("loadClientConfig", () => {
-  it("requires the token", () => {
+  it("requires the socket path", () => {
     expect(() => loadClientConfig(NO_CONFIG)).toThrow(/faberon init/);
   });
 
-  it("reads token and URL from the config file", () => {
-    const path = writeConfig(
-      'api_token = "file-token"\napi_url = "http://localhost:9100/"\n',
-    );
+  it("reads the socket path from the config file", () => {
+    const path = writeConfig('socket_path = "/tmp/faberon-file.sock"\n');
     const config = loadClientConfig({ FABERON_CONFIG: path });
-    expect(config.token).toBe("file-token");
-    expect(config.baseUrl).toBe("http://localhost:9100");
+    expect(config.socketPath).toBe("/tmp/faberon-file.sock");
   });
 
-  it("derives the URL from host and port, with no code defaults", () => {
-    let path = writeConfig('api_token = "tok"\n');
+  it("does not fall back to legacy TCP and token settings", () => {
+    const path = writeConfig(
+      'api_token = "tok"\napi_url = "http://localhost:9100"\n',
+    );
     expect(() => loadClientConfig({ FABERON_CONFIG: path })).toThrow(
       /faberon init/,
-    );
-    path = writeConfig('api_token = "tok"\nhost = "0.0.0.0"\nport = 9100\n');
-    expect(loadClientConfig({ FABERON_CONFIG: path }).baseUrl).toBe(
-      "http://0.0.0.0:9100",
     );
   });
 
   it("ignores env var overrides and keys inside sections", () => {
-    const path = writeConfig('[env]\napi_token = "section-token"\n');
+    const path = writeConfig('[env]\nsocket_path = "/tmp/section.sock"\n');
     expect(() =>
-      loadClientConfig({ FABERON_CONFIG: path, FABERON_API_TOKEN: "env" }),
+      loadClientConfig({
+        FABERON_CONFIG: path,
+        FABERON_SOCKET_PATH: "/tmp/env.sock",
+      }),
     ).toThrow(/faberon init/);
   });
 });
 
 describe("FaberonClient", () => {
-  const fetchMock = vi.fn();
-
-  beforeEach(() => {
-    vi.stubGlobal("fetch", fetchMock);
-  });
-
   afterEach(() => {
     fetchMock.mockReset();
-    vi.unstubAllGlobals();
   });
 
   function client(): FaberonClient {
-    return new FaberonClient({ baseUrl: "http://x", token: "tok" });
+    return new FaberonClient({ socketPath: "/tmp/faberon-test.sock" });
   }
 
   function lastCall(): [string, RequestInit] {
     return fetchMock.mock.calls[0] as [string, RequestInit];
   }
 
-  it("sends the bearer token and parses the response", async () => {
+  it("uses the socket dispatcher and parses the response", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify([sampleInfo]), { status: 200 }),
     );
     const infos = await client().listCampaigns();
     expect(infos).toEqual([sampleInfo]);
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns");
-    expect((init.headers as Record<string, string>).Authorization).toBe(
-      "Bearer tok",
-    );
+    expect(url).toBe("http://localhost/v0/campaigns");
+    expect(init.headers).toBeUndefined();
+    expect(init.dispatcher).toBeDefined();
   });
 
   it("fetches the command allowlist", async () => {
@@ -94,7 +91,7 @@ describe("FaberonClient", () => {
     );
     expect(await client().getCommandAllowlist()).toEqual(policies);
     const [url] = lastCall();
-    expect(url).toBe("http://x/v0/command-allowlist");
+    expect(url).toBe("http://localhost/v0/command-allowlist");
   });
 
   it("raises ApiError with the FastAPI detail message", async () => {
@@ -132,7 +129,7 @@ describe("FaberonClient", () => {
     });
     expect(created).toEqual({ campaign_id: "c", workflow_id: "w" });
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns");
+    expect(url).toBe("http://localhost/v0/campaigns");
     expect(init.method).toBe("POST");
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.campaign_id).toBe("c");
@@ -152,7 +149,7 @@ describe("FaberonClient", () => {
     });
     expect(created).toEqual({ campaign_id: "s", workflow_id: "w" });
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns/c/successor");
+    expect(url).toBe("http://localhost/v0/campaigns/c/successor");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({
       campaign_id: "s",
@@ -171,7 +168,7 @@ describe("FaberonClient", () => {
     const result = await client().cancelCampaign("c", "no longer relevant");
     expect(result.status).toBe("cancel requested");
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns/c/cancel");
+    expect(url).toBe("http://localhost/v0/campaigns/c/cancel");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({
       reason: "no longer relevant",
@@ -188,7 +185,7 @@ describe("FaberonClient", () => {
     const result = await client().injectIdea("c", "try a wider model", "hunch");
     expect(result.status).toBe("idea injected");
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns/c/ideas");
+    expect(url).toBe("http://localhost/v0/campaigns/c/ideas");
     expect(JSON.parse(init.body as string)).toEqual({
       text: "try a wider model",
       reason: "hunch",
@@ -205,7 +202,7 @@ describe("FaberonClient", () => {
     const result = await client().resumeCampaign("c");
     expect(result.status).toBe("resume requested");
     const [url, init] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns/c/resume");
+    expect(url).toBe("http://localhost/v0/campaigns/c/resume");
     expect(init.method).toBe("POST");
   });
 
@@ -216,7 +213,7 @@ describe("FaberonClient", () => {
     const parsed = await client().getEvents("c", 5);
     expect(parsed).toEqual(events);
     const [url] = lastCall();
-    expect(url).toBe("http://x/v0/campaigns/c/events.jsonl?after=5");
+    expect(url).toBe("http://localhost/v0/campaigns/c/events.jsonl?after=5");
   });
 
   it("raises ApiError on a failed events read", async () => {

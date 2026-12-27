@@ -6,8 +6,7 @@ import { makeInfo } from "../fixtures.js";
 
 describe("createSuccessorTool", () => {
   const client = new FaberonClient({
-    baseUrl: "http://localhost:9",
-    token: "t",
+    socketPath: "/tmp/faberon-test.sock",
   });
   const tool = createSuccessorTool(client);
   const params = {

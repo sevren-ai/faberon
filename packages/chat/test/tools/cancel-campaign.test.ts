@@ -5,8 +5,7 @@ import { cancelCampaignTool } from "../../src/tools/cancel-campaign.js";
 
 describe("cancelCampaignTool", () => {
   const client = new FaberonClient({
-    baseUrl: "http://localhost:9",
-    token: "t",
+    socketPath: "/tmp/faberon-test.sock",
   });
   const tool = cancelCampaignTool(client);
   const params = {
