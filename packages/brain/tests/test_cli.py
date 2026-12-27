@@ -317,9 +317,7 @@ def test_serve_requires_executor(tmp_path, monkeypatch: pytest.MonkeyPatch):
     assert "faberon init" in result.output
 
 
-def test_serve_slurm_required_settings(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_serve_slurm_required_settings(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The Slurm executor needs an account and GPU cap in the config."""
     _serve_setup(tmp_path, monkeypatch, 'executor = "slurm"\n')
     result = runner.invoke(cli.app, ["serve"])
