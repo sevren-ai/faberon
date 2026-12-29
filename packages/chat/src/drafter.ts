@@ -27,7 +27,7 @@ The final plan needs these fields:
 - repo_path: path to the experiment repo on the shared filesystem. Confirmed up front.
 - goal: what the campaign tries to achieve, in plain prose.
 - command: the program and arguments each experiment runs, e.g. {"program": "python3", "args": ["train.py"]} or the plain string "python3 train.py". ${commandGuidance(policies)}
-- target_file: the file the proposer edits, relative to the repo root, e.g. "train.py".
+- edit_policy: the files the proposer may edit, using repository-relative paths. Use "only" with a non-empty allowlist for specific existing files, or "all_except" with a denylist for broader edits. New files require "all_except" with "allow_new_files": true. Example: {"mode": "only", "paths": ["train.py"], "allow_new_files": false}.
 - metric: the metric under optimization, e.g. "val_bpb". The job log must print a line naming it followed by a float, e.g. "val_bpb: 1.10". Use the bare name only, without comments like "(lower is better)": the brain rejects the plan otherwise.
 - baseline: the metric value of the starting commit.
 - budget_gpu_hours: total GPU-hour budget, above zero. Propose it together with max_experiments as one question, using the typical run duration so the two are consistent: 20 runs of about 6 minutes is about 2 GPU-hours.

@@ -24,7 +24,7 @@ CAMPAIGN_ID = str(uuid.uuid4())
 _PLAN = {
     "goal": "Beat val_bpb baseline.",
     "command": {"program": "python3", "args": ["train.py"]},
-    "target_file": "train.py",
+    "edit_policy": {"mode": "only", "paths": ["train.py"]},
     "metric": "val_bpb",
     "baseline": 1.42,
     "budget_gpu_hours": 100.0,

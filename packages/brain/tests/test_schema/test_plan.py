@@ -23,7 +23,7 @@ def _minimal_plan(**overrides) -> ResearchPlan:
     data = {
         "goal": "Beat the measured val_bpb baseline on autoresearch.",
         "command": {"program": "uv", "args": ["run", "train.py"]},
-        "target_file": "train.py",
+        "edit_policy": {"mode": "only", "paths": ["train.py"]},
         "metric": "val_bpb",
         "baseline": 1.23,
         "budget_gpu_hours": 10.0,
@@ -529,20 +529,34 @@ def test_plan_rejects_non_positive_gpus():
         _minimal_plan(gpus=0)
 
 
-def test_plan_requires_target_file():
-    """The plan names the file the proposer edits; there is no hidden default."""
+def test_plan_requires_edit_policy():
+    """The plan states which files the proposer edits; there is no default."""
     data = _minimal_plan().model_dump(mode="json")
-    del data["target_file"]
+    del data["edit_policy"]
     with pytest.raises(ValidationError):
         ResearchPlan.model_validate(data)
     with pytest.raises(ValidationError):
-        _minimal_plan(target_file="")
+        _minimal_plan(edit_policy={"mode": "only", "paths": []})
 
 
-def test_plan_target_file_any_type():
-    """The target may be any single file"""
-    plan = _minimal_plan(target_file="train.sh")
-    assert plan.target_file == "train.sh"
+def test_plan_edit_policy_file_type():
+    """An edit policy may name any text file type."""
+    plan = _minimal_plan(edit_policy={"mode": "only", "paths": ["train.sh"]})
+    assert plan.edit_policy.paths == ["train.sh"]
+
+
+def test_edit_policy_permissions():
+    """Allowlists and denylists differ for existing files and new files."""
+    only = EditPolicy(mode="only", paths=["train.py"])
+    assert only.allows("train.py", new_file=False)
+    assert not only.allows("other.py", new_file=False)
+
+    broader = EditPolicy(
+        mode="all_except", paths=["eval.py"], allow_new_files=True
+    )
+    assert broader.allows("train.py", new_file=False)
+    assert not broader.allows("eval.py", new_file=False)
+    assert broader.allows("helpers.py", new_file=True)
 
 
 def test_plan_metric_bare_name():

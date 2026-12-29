@@ -74,6 +74,40 @@ def get_untracked_files(repo: Path) -> list[str]:
     return out.splitlines()
 
 
+def get_tracked_files(repo: Path) -> list[str]:
+    """Return every tracked path in the current index."""
+    return _run(repo, "ls-files").splitlines()
+
+
+def get_file_mode(repo: Path, sha: str, path: str) -> str | None:
+    """Return a path's Git mode at a commit, or None when it is absent."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", sha, "--", path],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed: {result.stderr.strip()}")
+    if not result.stdout.strip():
+        return None
+    return result.stdout.split(maxsplit=1)[0]
+
+
+def read_text_at(repo: Path, sha: str, path: str) -> str:
+    """Read one file at a commit as UTF-8 text."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{sha}:{path}"], capture_output=True
+    )
+    if result.returncode != 0:
+        raise ValueError(f"edit policy path {path!r} is not readable at start_sha")
+    try:
+        return result.stdout.decode()
+    except UnicodeDecodeError as e:
+        raise ValueError(
+            f"edit policy path {path!r} is not a UTF-8 text file"
+        ) from e
+
+
 def is_tracked_file(repo: Path, path: str) -> bool:
     """Return whether path is a tracked file (committed content)."""
     result = subprocess.run(
@@ -145,15 +179,20 @@ def ensure_branch(repo: Path, branch: str) -> None:
 
 
 def commit_file(repo: Path, path: str, message: str) -> CommitResult:
-    """Stage and commit one file on top of the current head.
+    """Commit one file on top of the current head."""
+    return commit_files(repo, [path], message)
 
-    Conditions (error is raised if not fulfilled):
-      - The repo must already contain one commit
-      - The given file exists
-      - The given file differs from the head's version
-    """
+
+def commit_files(repo: Path, paths: list[str], message: str) -> CommitResult:
+    """Commit only the named files, rejecting every other non-ignored change."""
+    allowed = set(paths)
+    changed = set(get_uncommitted_changes(repo)) | set(get_untracked_files(repo))
+    if unexpected := sorted(changed - allowed):
+        raise RuntimeError(
+            f"refusing to commit with unrelated changes: {', '.join(unexpected)}"
+        )
     parent_sha = get_current_head(repo)
-    _run(repo, "add", path)
+    _run(repo, "add", "--", *paths)
     _run(repo, "commit", "-m", message)
     return CommitResult(sha=get_current_head(repo), parent_sha=parent_sha)
 

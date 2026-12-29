@@ -13,16 +13,18 @@ from pydantic_ai.exceptions import AgentRunError
 
 from ..executor import JobInfo
 from ..schema.events import Actor, Event, EventType, StopReason
-from ..schema.plan import read_target_text, resolve_target_in_repo
+from ..schema.plan import EditPolicy
+from .edits import write_replacements
 from .models import CampaignSetup, ExperimentSetup, Proposal
 from .proposer import ExperimentProposer
 from .runtime import Runtime
 from .tree import (
     CommitResult,
     checkout,
-    commit_file,
+    commit_files,
     create_tag,
     ensure_branch,
+    ensure_exclude,
     reset_hard,
 )
 
@@ -53,22 +55,25 @@ class CampaignRunner:
     # -- steps (checkpointed; replayed without re-execution) --
 
     @DBOS.step()
-    def propose_step(self, setup: CampaignSetup, current: str) -> Proposal:
-        """Ask the proposer for one replacement."""
-        return self.proposer.propose(setup.campaign_id, setup.plan, current)
+    def propose_step(self, setup: CampaignSetup) -> Proposal:
+        """Ask the proposer for complete file replacements."""
+        return self.proposer.propose(
+            setup.campaign_id, setup.plan, setup.repo_path
+        )
 
     @DBOS.step()
     def checkout_step(self, repo: Path, branch: str) -> None:
-        """Put the working tree on the campaign's branch."""
+        """Put the working tree on the campaign's branch and exclude run logs."""
+        ensure_exclude(repo, ".faberon/")
         checkout(repo, branch)
 
     @DBOS.step()
     def commit_step(
-        self, repo: Path, branch: str, target_file: str, message: str
+        self, repo: Path, branch: str, paths: list[str], message: str
     ) -> CommitResult:
-        """Commit the proposed edit to the target repo"""
+        """Commit the proposed files to the target repo."""
         ensure_branch(repo, branch)
-        return commit_file(repo, target_file, message)
+        return commit_files(repo, paths, message)
 
     @DBOS.step()
     def tag_step(self, repo: Path, name: str, sha: str) -> None:
@@ -82,19 +87,11 @@ class CampaignRunner:
         reset_hard(repo, parent_sha)
 
     @DBOS.step()
-    def read_target_step(self, repo: Path, target_file: str) -> str:
-        """Read the current target file content."""
-        return read_target_text(str(repo), target_file)
-
-    @DBOS.step()
-    def write_target_step(self, repo: Path, target_file: str, content: str) -> None:
-        """Write the proposed content to the target file.
-
-        The target must stay inside the repo; the API checks this at
-        campaign creation, and the step re-checks as defense in depth.
-        """
-        resolved = resolve_target_in_repo(str(repo), target_file)
-        resolved.write_text(content)
+    def write_files_step(
+        self, repo: Path, policy: EditPolicy, files: dict[str, str]
+    ) -> None:
+        """Validate and write every proposed file replacement."""
+        write_replacements(repo, policy, files)
 
     @DBOS.transaction()
     def record_event(self, event: Event) -> None:
@@ -133,10 +130,9 @@ class CampaignRunner:
                     self._end(setup, StopReason.MAX_EXPERIMENTS, exp_done, gpu_h)
                     return StopReason.MAX_EXPERIMENTS.value
 
-                current = self.read_target_step(repo, plan.target_file)
                 self._record_designing(setup)
                 try:
-                    proposal = self.propose_step(setup, current)
+                    proposal = self.propose_step(setup)
                 except (TimeoutError, AgentRunError) as e:
                     # AgentRunError covers recoverable model-side failures.
                     # Record a failed proposal, then loop back.
@@ -150,11 +146,10 @@ class CampaignRunner:
                 # From here on, we know the propose step succeeded
                 prop_fails = 0
                 exp_done += 1
-                content = proposal.files[plan.target_file]
-                self.write_target_step(repo, plan.target_file, content)
+                self.write_files_step(repo, plan.edit_policy, proposal.files)
                 commit_msg = f"exp {exp_done}: {proposal.title}"
                 result = self.commit_step(
-                    repo, setup.branch, plan.target_file, commit_msg
+                    repo, setup.branch, list(proposal.files), commit_msg
                 )
                 tag = f"faberon/{setup.campaign_id}/exp-{exp_done}"
                 self.tag_step(repo, tag, result.sha)

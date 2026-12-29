@@ -56,6 +56,24 @@ class Command(BaseModel):
         return [self.program, *self.args]
 
 
+def validate_edit_path(value: str) -> str:
+    """Validate one repository-relative path allowed in an edit policy."""
+    path = Path(value)
+    if not value or value.endswith("/") or not path.name:
+        raise ValueError(f"edit policy path {value!r} must name a file")
+    if path.is_absolute():
+        raise ValueError(f"edit policy path {value!r} must be relative")
+    if any(part in ("", ".", "..") for part in value.split("/")):
+        raise ValueError(f"edit policy path {value!r} must not contain traversal")
+    if any(char in value for char in "*?["):
+        raise ValueError(f"edit policy path {value!r} must not contain globs")
+    if any(char in value for char in "\0\n\r"):
+        raise ValueError(f"edit policy path {value!r} contains invalid characters")
+    if ".git" in path.parts or ".faberon" in path.parts or path.name == ".gitignore":
+        raise ValueError(f"edit policy path {value!r} is protected")
+    return value
+
+
 class EditPolicy(BaseModel):
     """Which repository files a proposal may replace or create."""
 
@@ -69,23 +87,7 @@ class EditPolicy(BaseModel):
         if len(values) != len(set(values)):
             raise ValueError("edit policy paths must not contain duplicates")
         for value in values:
-            path = Path(value)
-            if not value or value.endswith("/") or not path.name:
-                raise ValueError(f"edit policy path {value!r} must name a file")
-            if path.is_absolute():
-                raise ValueError(f"edit policy path {value!r} must be relative")
-            if any(part in ("", ".", "..") for part in value.split("/")):
-                raise ValueError(
-                    f"edit policy path {value!r} must not contain traversal"
-                )
-            if any(char in value for char in "*?["):
-                raise ValueError(f"edit policy path {value!r} must not contain globs")
-            if (
-                ".git" in path.parts
-                or ".faberon" in path.parts
-                or path.name == ".gitignore"
-            ):
-                raise ValueError(f"edit policy path {value!r} is protected")
+            validate_edit_path(value)
         return values
 
     @model_validator(mode="after")
@@ -96,13 +98,25 @@ class EditPolicy(BaseModel):
             raise ValueError("only edit policy does not allow new files")
         return self
 
+    def allows(self, path: str, *, new_file: bool) -> bool:
+        """Return whether this policy permits an existing or new file edit."""
+        if self.mode == "only":
+            return path in self.paths
+        # all-except mode
+        if path in self.paths:
+            return False
+        if not new_file:
+            return True
+        # a new file
+        return self.allow_new_files
+
 
 class ResearchPlan(BaseModel):
     """Typed research plan accepted by the Faberon brain."""
 
     goal: str = Field(min_length=MIN_PROSE_LENGTH)
     command: Command
-    target_file: str = Field(min_length=1)
+    edit_policy: EditPolicy
     metric: str = Field(min_length=1)
     baseline: float
     budget_gpu_hours: float = Field(gt=0)
@@ -294,6 +308,11 @@ def resolve_target_in_repo(repo_path: str, target_file: str) -> Path:
     if target.is_absolute():
         raise ValueError("target_file must be a relative path")
     repo = Path(repo_path).resolve()
+    current = repo
+    for part in target.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("target_file must not contain symlinks")
     resolved = (repo / target).resolve()
     if not resolved.is_relative_to(repo):
         raise ValueError("target_file must stay inside the repo")

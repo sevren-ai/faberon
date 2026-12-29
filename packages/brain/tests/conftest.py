@@ -212,7 +212,7 @@ def make_plan(**overrides) -> ResearchPlan:
     data = {
         "goal": "Beat val_bpb baseline.",
         "command": {"program": "python", "args": ["train.py"]},
-        "target_file": "train.py",
+        "edit_policy": {"mode": "only", "paths": ["train.py"]},
         "metric": "val_bpb",
         "baseline": 1.23,
         "budget_gpu_hours": 100.0,

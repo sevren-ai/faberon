@@ -65,7 +65,7 @@ def test_write_steps_refuse_wrong_branch(dbos, repo):
     DBOS.launch()
 
     with pytest.raises(RuntimeError, match="not the campaign branch main"):
-        runner.commit_step(repo, "main", "train.py", "exp 1: x")
+        runner.commit_step(repo, "main", ["train.py"], "exp 1: x")
     with pytest.raises(RuntimeError, match="not the campaign branch main"):
         runner.discard_step(repo, "main", head)
 
@@ -265,7 +265,7 @@ def test_campaign_survives_failed_proposer(dbos, repo, tmp_path):
             self,
             campaign_id: uuid.UUID,
             plan: ResearchPlan,
-            current_content: str,
+            repo_path: str,
         ) -> Proposal:
             self.calls += 1
             if self.calls == 1:
@@ -274,7 +274,7 @@ def test_campaign_survives_failed_proposer(dbos, repo, tmp_path):
                 raise UnexpectedModelBehavior("maximum output retries")
             if self.calls == 4:
                 raise ModelHTTPError(503, "test-model", body="overloaded")
-            return super().propose(campaign_id, plan, current_content)
+            return super().propose(campaign_id, plan, repo_path)
 
     runtime = Runtime(
         FakeExecutor(),
@@ -324,7 +324,7 @@ def test_campaign_ends_max_propose_failure(dbos, repo, tmp_path):
             self,
             campaign_id: uuid.UUID,
             plan: ResearchPlan,
-            current_content: str,
+            repo_path: str,
         ) -> Proposal:
             raise TimeoutError("proposer call exceeded 600 seconds")
 
@@ -369,7 +369,7 @@ def test_campaign_dies_on_misconfiguration(dbos, repo, tmp_path):
             self,
             campaign_id: uuid.UUID,
             plan: ResearchPlan,
-            current_content: str,
+            repo_path: str,
         ) -> Proposal:
             raise UserError("bad model string")
 
@@ -416,7 +416,10 @@ def test_campaign_dies_on_binary_target(dbos, repo):
     campaign_id = uuid.uuid4()
     setup = CampaignSetup(
         campaign_id=campaign_id,
-        plan=make_plan(max_experiments=1, target_file="weights.bin"),
+        plan=make_plan(
+            max_experiments=1,
+            edit_policy={"mode": "only", "paths": ["weights.bin"]},
+        ),
         poll_interval_seconds=0.05,
         repo_path=str(repo),
         branch="main",

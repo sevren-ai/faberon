@@ -64,12 +64,12 @@ def test_create_campaign(api: ApiFixture):
 
 
 def test_outside_repo(api: ApiFixture):
-    """A plan whose target_file escapes the repo is rejected before starting."""
+    """An edit policy path that escapes the repo is rejected before starting."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
-    body["plan"]["target_file"] = "../outside.py"
+    body["plan"]["edit_policy"]["paths"] = ["../outside.py"]
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
-    assert "inside the repo" in response.json()["detail"]
+    assert "traversal" in response.text
 
 
 def test_no_readonly_root(api: ApiFixture):
@@ -107,10 +107,10 @@ def test_repo_path_syntax_chars(api: ApiFixture, tmp_path):
 def test_dot_git_target(api: ApiFixture):
     """A target inside .git is rejected before any host-side write happens."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
-    body["plan"]["target_file"] = ".git/config"
+    body["plan"]["edit_policy"]["paths"] = [".git/config"]
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
-    assert "must not be inside .git" in response.json()["detail"]
+    assert "protected" in response.text
 
 
 def test_readonly_mount_escape(api: ApiFixture, tmp_path, monkeypatch):
@@ -142,10 +142,10 @@ def test_readonly_mounts_executor(api: ApiFixture, tmp_path, monkeypatch):
 def test_absolute_target(api: ApiFixture):
     """An absolute target is rejected."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
-    body["plan"]["target_file"] = "/etc/cron.d/evil.py"
+    body["plan"]["edit_policy"]["paths"] = ["/etc/cron.d/evil.py"]
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
-    assert "relative path" in response.json()["detail"]
+    assert "relative" in response.text
 
 
 def test_repo_outside_root(api: ApiFixture):
@@ -222,7 +222,7 @@ def test_binary_target(api: ApiFixture):
     _git(api.repo_path, "add", "model.bin")
     _git(api.repo_path, "commit", "-m", "add binary")
     body = _create_body(str(uuid.uuid4()), api.repo_path)
-    body["plan"]["target_file"] = "model.bin"
+    body["plan"]["edit_policy"]["paths"] = ["model.bin"]
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
     assert "not a UTF-8 text file" in response.json()["detail"]
@@ -231,10 +231,37 @@ def test_binary_target(api: ApiFixture):
 def test_missing_target(api: ApiFixture):
     """A target file that does not exist is rejected at creation."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
-    body["plan"]["target_file"] = "missing.py"
+    body["plan"]["edit_policy"]["paths"] = ["missing.py"]
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
     assert "not readable" in response.json()["detail"]
+
+
+def test_multi_file_policy(api: ApiFixture):
+    """One experiment commits replacements for every allowed file."""
+    other = Path(api.repo_path) / "other.py"
+    other.write_text("VALUE = 1\n")
+    _git(api.repo_path, "add", "other.py")
+    _git(api.repo_path, "commit", "-m", "add other")
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["max_experiments"] = 1
+    body["plan"]["edit_policy"]["paths"] = ["train.py", "other.py"]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 201
+    handle = DBOS.retrieve_workflow(response.json()["workflow_id"])
+    handle.get_result()
+
+    events = api.client.get(
+        f"/v0/campaigns/{body['campaign_id']}/events.jsonl"
+    ).text.splitlines()
+    proposed = next(
+        json.loads(line)
+        for line in events
+        if json.loads(line)["type"] == EventType.EXPERIMENT_PROPOSED
+    )
+    sha = proposed["payload"]["sha"]
+    assert "# experiment 1" in _git(api.repo_path, "show", f"{sha}:train.py")
+    assert "# experiment 1" in _git(api.repo_path, "show", f"{sha}:other.py")
 
 
 def test_non_repo(api: ApiFixture, tmp_path):

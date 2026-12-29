@@ -11,7 +11,11 @@ export function samplePlan(
   return {
     goal: "Lower val_bpb on the baseline task",
     command: { program: "python3", args: ["train.py"] },
-    target_file: "train.py",
+    edit_policy: {
+      mode: "only",
+      paths: ["train.py"],
+      allow_new_files: false,
+    },
     metric: "val_bpb",
     baseline: 1.23,
     budget_gpu_hours: 10,
