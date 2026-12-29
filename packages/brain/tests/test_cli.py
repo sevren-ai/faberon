@@ -530,9 +530,8 @@ def test_init_notes_unknown_provider(tmp_path, monkeypatch: pytest.MonkeyPatch):
 def test_init_writes_config(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """init writes a complete config file and never echoes the API key."""
     config_file = _init_env(tmp_path, monkeypatch)
-    result = runner.invoke(
-        cli.app, ["init"], input="\nopenrouter:x/y\nsk-test\nlocal\n\n\n"
-    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    result = runner.invoke(cli.app, ["init"], input="\nopenrouter:x/y\n\nlocal\n\n\n")
     assert result.exit_code == 0
     # The key is never echoed to the terminal.
     assert "sk-test" not in result.output

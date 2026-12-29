@@ -130,7 +130,7 @@ OPENAI_API_KEY = "<key>"
 ```
 
 - Other providers: add the variables by hand.
-- Values from the environment override the file: `OPENROUTER_API_KEY=<other-key> faberon serve`
+- Values from the environment may be presented as default, but once written, the config file is the sole source of truth for provider credentials.
 
 ## Optional deployment knobs
 
