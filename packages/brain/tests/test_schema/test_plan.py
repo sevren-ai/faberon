@@ -7,6 +7,7 @@ from faberon import config as faberon_config
 from faberon.schema import (
     MIN_PROSE_LENGTH,
     Command,
+    EditPolicy,
     ResearchPlan,
     resolve_readonly_mounts,
     resolve_target_in_repo,
@@ -32,6 +33,73 @@ def _minimal_plan(**overrides) -> ResearchPlan:
     }
     data.update(overrides)
     return ResearchPlan.model_validate(data)
+
+
+def test_edit_policy_only():
+    """An only policy names editable files and forbids new files by default."""
+    policy = EditPolicy(mode="only", paths=["train.py", "src/config.py"])
+    assert policy.paths == ["train.py", "src/config.py"]
+    assert policy.allow_new_files is False
+
+    # at least one path needs to be given
+    with pytest.raises(ValidationError, match="at least one path"):
+        EditPolicy(mode="only", paths=[])
+
+    # new files can't be allowed
+    with pytest.raises(ValidationError, match="does not allow new files"):
+        EditPolicy(mode="only", paths=["train.py"], allow_new_files=True)
+
+
+def test_edit_policy_all_except():
+    """An all_except policy accepts an empty denylist and new files."""
+    policy = EditPolicy(mode="all_except", paths=[], allow_new_files=True)
+    assert policy.paths == []
+    assert policy.allow_new_files is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        ".",
+        "src/",
+        "/tmp/train.py",
+        "./train.py",
+        "../train.py",
+        "src/../train.py",
+        "src//train.py",
+        "*.py",
+        "src/?.py",
+        "src/[ab].py",
+    ],
+)
+def test_edit_policy_rejections(path):
+    """Edit policies reject directories, escape, non-canonical paths, and globs."""
+    with pytest.raises(ValidationError, match="edit policy path"):
+        EditPolicy(mode="all_except", paths=[path])
+
+
+def test_edit_policy_duplicate_paths():
+    """The same file cannot occur twice in an edit policy."""
+    with pytest.raises(ValidationError, match="duplicates"):
+        EditPolicy(mode="only", paths=["train.py", "train.py"])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".git/config",
+        "src/.git/config",
+        ".gitignore",
+        "src/.gitignore",
+        ".faberon/state",
+        "src/.faberon/state",
+    ],
+)
+def test_edit_policy_protected_paths(path):
+    """Git metadata, ignore files, and Faberon state are never editable."""
+    with pytest.raises(ValidationError, match="protected"):
+        EditPolicy(mode="all_except", paths=[path])
 
 
 def test_plan_round_trip():

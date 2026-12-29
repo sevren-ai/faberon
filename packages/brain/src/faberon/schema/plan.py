@@ -3,6 +3,7 @@
 import re
 import shlex
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -53,6 +54,47 @@ class Command(BaseModel):
     def argv(self) -> list[str]:
         """The command as an argument vector."""
         return [self.program, *self.args]
+
+
+class EditPolicy(BaseModel):
+    """Which repository files a proposal may replace or create."""
+
+    mode: Literal["only", "all_except"]
+    paths: list[str]
+    allow_new_files: bool = False
+
+    @field_validator("paths")
+    @classmethod
+    def _paths_are_exact_files(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("edit policy paths must not contain duplicates")
+        for value in values:
+            path = Path(value)
+            if not value or value.endswith("/") or not path.name:
+                raise ValueError(f"edit policy path {value!r} must name a file")
+            if path.is_absolute():
+                raise ValueError(f"edit policy path {value!r} must be relative")
+            if any(part in ("", ".", "..") for part in value.split("/")):
+                raise ValueError(
+                    f"edit policy path {value!r} must not contain traversal"
+                )
+            if any(char in value for char in "*?["):
+                raise ValueError(f"edit policy path {value!r} must not contain globs")
+            if (
+                ".git" in path.parts
+                or ".faberon" in path.parts
+                or path.name == ".gitignore"
+            ):
+                raise ValueError(f"edit policy path {value!r} is protected")
+        return values
+
+    @model_validator(mode="after")
+    def _only_is_closed_allowlist(self) -> EditPolicy:
+        if self.mode == "only" and not self.paths:
+            raise ValueError("only edit policy requires at least one path")
+        if self.mode == "only" and self.allow_new_files:
+            raise ValueError("only edit policy does not allow new files")
+        return self
 
 
 class ResearchPlan(BaseModel):
