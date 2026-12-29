@@ -57,9 +57,7 @@ class CampaignRunner:
     @DBOS.step()
     def propose_step(self, setup: CampaignSetup) -> Proposal:
         """Ask the proposer for complete file replacements."""
-        return self.proposer.propose(
-            setup.campaign_id, setup.plan, setup.repo_path
-        )
+        return self.proposer.propose(setup.campaign_id, setup.plan, setup.repo_path)
 
     @DBOS.step()
     def checkout_step(self, repo: Path, branch: str) -> None:

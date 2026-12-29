@@ -54,9 +54,7 @@ def validate_replacements(
                 ) from e
 
 
-def write_replacements(
-    repo: Path, policy: EditPolicy, files: dict[str, str]
-) -> None:
+def write_replacements(repo: Path, policy: EditPolicy, files: dict[str, str]) -> None:
     """Validate and write all proposed replacements."""
     validate_replacements(repo, policy, files)
     for path, content in files.items():

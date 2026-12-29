@@ -103,9 +103,7 @@ def read_text_at(repo: Path, sha: str, path: str) -> str:
     try:
         return result.stdout.decode()
     except UnicodeDecodeError as e:
-        raise ValueError(
-            f"edit policy path {path!r} is not a UTF-8 text file"
-        ) from e
+        raise ValueError(f"edit policy path {path!r} is not a UTF-8 text file") from e
 
 
 def is_tracked_file(repo: Path, path: str) -> bool:

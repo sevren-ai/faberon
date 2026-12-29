@@ -551,9 +551,7 @@ def test_edit_policy_permissions():
     assert only.allows("train.py", new_file=False)
     assert not only.allows("other.py", new_file=False)
 
-    broader = EditPolicy(
-        mode="all_except", paths=["eval.py"], allow_new_files=True
-    )
+    broader = EditPolicy(mode="all_except", paths=["eval.py"], allow_new_files=True)
     assert broader.allows("train.py", new_file=False)
     assert not broader.allows("eval.py", new_file=False)
     assert broader.allows("helpers.py", new_file=True)

@@ -38,9 +38,7 @@ class FakeProposer:
     ) -> Proposal:
         self.proposal_count += 1
         paths = (
-            plan.edit_policy.paths
-            if plan.edit_policy.mode == "only"
-            else ["train.py"]
+            plan.edit_policy.paths if plan.edit_policy.mode == "only" else ["train.py"]
         )
         files = {
             path: read_target_text(repo_path, path)

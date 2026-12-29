@@ -103,9 +103,7 @@ def test_proposer_multi_file(repo):
         },
         call_tools=["read_experiment_history"],
     )
-    plan = make_plan(
-        edit_policy={"mode": "only", "paths": ["train.py", "config.py"]}
-    )
+    plan = make_plan(edit_policy={"mode": "only", "paths": ["train.py", "config.py"]})
     proposer = AgentProposer(FakeEvents(), model, timeout=60.0)
     try:
         proposal = proposer.propose(uuid.uuid4(), plan, str(repo))
