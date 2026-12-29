@@ -5,8 +5,7 @@ import { resumeCampaignTool } from "../../src/tools/resume-campaign.js";
 
 describe("resumeCampaignTool", () => {
   const client = new FaberonClient({
-    baseUrl: "http://localhost:9",
-    token: "t",
+    socketPath: "/tmp/faberon-test.sock",
   });
   const tool = resumeCampaignTool(client);
   const params = { campaign_id: "abcdef12-0000-0000-0000-000000000000" };

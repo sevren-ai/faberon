@@ -8,7 +8,7 @@ The `faberon` command is installed with the brain (see [install.md](install.md))
 faberon init
 ```
 
-Setup wizard. Generates the API token and asks for the LLM model and experiment repo root. On a Slurm cluster it also asks for the account, GPU cap, and an optional read-only data root. It writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
+Setup wizard. Writes the API socket path and asks for the LLM model and experiment repo root. On a Slurm cluster it also asks for the account, GPU cap, and an optional read-only data root. It writes the config file with mode `0600`. Requires a running Postgres and creates the `faberon` database. Re-run it after every upgrade: it shows every current value as the prompt default and fills in keys the new version added. The full settings reference lives in [configure-faberon.md](configure-faberon.md).
 
 ## faberon serve
 
@@ -16,7 +16,7 @@ Setup wizard. Generates the API token and asks for the LLM model and experiment 
 faberon serve [--no-recover]
 ```
 
-Starts the API server, binding to the `host` and `port` from the config file. At startup it checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
+Starts the API server on the Unix domain socket at `socket_path`. The socket must be under `state_dir`, and its parent directory has mode `0700`. There is no TCP listener. At startup the server checks the configuration and probes Postgres, then resumes every pending campaign workflow (DBOS recovery).
 
 - `--no-recover`: do not resume pending workflows at startup. Use it to break a crash loop, then act on campaigns one by one with `faberon resume` or `faberon cancel` (see [troubleshooting.md](troubleshooting.md)).
 

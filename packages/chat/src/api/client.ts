@@ -1,10 +1,12 @@
 /**
  * Thin typed HTTP client for the v0 API.
  *
- * Reads the base URL and bearer token from the shared config file written
- * by `faberon init`.
+ * Reads the Unix socket path from the shared config file written by
+ * `faberon init`.
  */
 
+import { Agent, fetch } from "undici";
+import type { RequestInit, Response } from "undici";
 import { configPath, readConfigFile } from "./config.js";
 import type {
   ApiErrorBody,
@@ -17,9 +19,10 @@ import type {
   SuccessorCreate,
 } from "./types.js";
 
+const BASE_URL = "http://localhost";
+
 export interface ClientConfig {
-  baseUrl: string;
-  token: string;
+  socketPath: string;
 }
 
 /** Resolve the client config from the Faberon config file. */
@@ -27,26 +30,13 @@ export function loadClientConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ClientConfig {
   const file = readConfigFile(configPath(env));
-  const token = file.api_token;
-  if (!token) {
+  const socketPath = file.socket_path;
+  if (!socketPath) {
     throw new Error(
-      `No API token in ${configPath(env)}. Faberon Chat talks to the API ` +
-        "over an authenticated channel; run `faberon init` to set one up.",
+      `No socket_path in ${configPath(env)}: run \`faberon init\`.`,
     );
   }
-  // api_url wins; otherwise derive from host and port, which the file must
-  // carry (defaults exist only to write the file, never to read it).
-  const derived =
-    file.host !== undefined && file.port !== undefined
-      ? `http://${file.host}:${file.port}`
-      : undefined;
-  const baseUrl = (file.api_url ?? derived)?.replace(/\/+$/, "");
-  if (!baseUrl) {
-    throw new Error(
-      `No api_url (or host/port) in ${configPath(env)}: run \`faberon init\`.`,
-    );
-  }
-  return { baseUrl, token };
+  return { socketPath };
 }
 
 export class ApiError extends Error {
@@ -60,27 +50,37 @@ export class ApiError extends Error {
 }
 
 export class FaberonClient {
-  constructor(private readonly config: ClientConfig) {}
+  private readonly dispatcher: Agent;
+
+  constructor(private readonly config: ClientConfig) {
+    this.dispatcher = new Agent({
+      connect: { socketPath: config.socketPath },
+    });
+  }
 
   static fromConfig(env: NodeJS.ProcessEnv = process.env): FaberonClient {
     return new FaberonClient(loadClientConfig(env));
   }
 
+  close(): Promise<void> {
+    return this.dispatcher.close();
+  }
+
+  private fetch(path: string, init?: RequestInit): Promise<Response> {
+    return fetch(`${BASE_URL}${path}`, {
+      ...init,
+      dispatcher: this.dispatcher,
+    });
+  }
+
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const url = `${this.config.baseUrl}${path}`;
     let res: Response;
     try {
-      res = await fetch(url, {
-        ...init,
-        headers: {
-          Authorization: `Bearer ${this.config.token}`,
-          ...init?.headers,
-        },
-      });
+      res = await this.fetch(path, init);
     } catch (err) {
       const cause = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `Cannot reach Faberon at ${this.config.baseUrl}: ${cause}. ` +
+        `Cannot reach Faberon at ${this.config.socketPath}: ${cause}. ` +
           "Is `faberon serve` running?",
       );
     }
@@ -177,20 +177,13 @@ export class FaberonClient {
   }
 
   private async requestText(path: string, init?: RequestInit): Promise<string> {
-    const url = `${this.config.baseUrl}${path}`;
     let res: Response;
     try {
-      res = await fetch(url, {
-        ...init,
-        headers: {
-          Authorization: `Bearer ${this.config.token}`,
-          ...init?.headers,
-        },
-      });
+      res = await this.fetch(path, init);
     } catch (err) {
       const cause = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `Cannot reach Faberon at ${this.config.baseUrl}: ${cause}. ` +
+        `Cannot reach Faberon at ${this.config.socketPath}: ${cause}. ` +
           "Is `faberon serve` running?",
       );
     }

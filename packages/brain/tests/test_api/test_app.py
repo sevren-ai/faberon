@@ -1,7 +1,7 @@
 """HTTP API tests. Require Postgres (``postgres`` marker)."""
 
 import json
-import socket
+import tempfile
 import threading
 import time
 import uuid
@@ -257,32 +257,6 @@ def test_healthz(api: ApiFixture):
     assert response.json() == {"status": "ok"}
 
 
-def test_auth(tmp_path, repo):
-    """With an auth token configured, /v0 requires it and /healthz stays open."""
-    DBOS.destroy()
-
-    executor = FakeExecutor(JobState.COMPLETED, exit_code=0)
-    app = create_app(
-        executor=executor,
-        config_name=f"api-test-{uuid.uuid4().hex}",
-        auth_token="my-secret-token",
-    )
-    _reset_databases()
-    headers = {"Authorization": "Bearer my-secret-token"}
-    body = _create_body(str(uuid.uuid4()), str(repo))
-    with TestClient(app) as client:
-        # healthz is always open
-        assert client.get("/healthz").status_code == 200
-        # without token: rejected
-        assert client.post("/v0/campaigns", json=body).status_code == 401
-        # with token: accepted
-        response = client.post("/v0/campaigns", json=body, headers=headers)
-        assert response.status_code == 201
-        handle = DBOS.retrieve_workflow(response.json()["workflow_id"])
-        assert handle.get_result() == "max_experiments"
-    DBOS.destroy()
-
-
 def test_resume_pending_campaign(api: ApiFixture):
     """Resume replays a pending campaign from its checkpoints, exactly once."""
     executor = api.executor
@@ -427,17 +401,24 @@ def test_upgrade_ends_outdated_campaign(tmp_path, repo):
 
 @dataclass
 class LiveServer:
-    base_url: str
+    socket_path: str
     executor: FakeExecutor
     repo_path: str
     server: uvicorn.Server
     thread: threading.Thread
     shutdown_timeout: int
 
+    def client(self, *, timeout: float | httpx2.Timeout = 10.0) -> httpx2.Client:
+        return httpx2.Client(
+            base_url="http://localhost",
+            transport=httpx2.HTTPTransport(uds=self.socket_path),
+            timeout=timeout,
+        )
+
 
 @pytest.fixture
-def live_server(tmp_path, repo) -> Iterator[LiveServer]:
-    """Serve the app over real HTTP on 127.0.0.1."""
+def live_server(repo) -> Iterator[LiveServer]:
+    """Serve the app over real HTTP on a Unix domain socket."""
     DBOS.destroy()
 
     executor = FakeExecutor(JobState.COMPLETED, exit_code=0)
@@ -448,40 +429,39 @@ def live_server(tmp_path, repo) -> Iterator[LiveServer]:
     )
     _reset_databases()
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    # macOS pytest paths exceed its shorter AF_UNIX path limit.
+    with tempfile.TemporaryDirectory(prefix="faberon-api-", dir="/tmp") as socket_dir:
+        socket_path = Path(socket_dir) / "faberon.sock"
 
-    # A short graceful-shutdown window keeps the test fast
-    shutdown_timeout = 2
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=port,
-        log_level="warning",
-        timeout_graceful_shutdown=shutdown_timeout,
-    )
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if time.monotonic() > deadline:
-            raise RuntimeError("uvicorn did not start in time")
-        time.sleep(0.05)
+        # A short graceful-shutdown window keeps the test fast
+        shutdown_timeout = 2
+        server_config = uvicorn.Config(
+            app,
+            uds=str(socket_path),
+            log_level="warning",
+            timeout_graceful_shutdown=shutdown_timeout,
+        )
+        server = uvicorn.Server(server_config)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if time.monotonic() > deadline:
+                raise RuntimeError("uvicorn did not start in time")
+            time.sleep(0.05)
 
-    yield LiveServer(
-        base_url=f"http://127.0.0.1:{port}",
-        executor=executor,
-        repo_path=str(repo),
-        server=server,
-        thread=thread,
-        shutdown_timeout=shutdown_timeout,
-    )
+        yield LiveServer(
+            socket_path=str(socket_path),
+            executor=executor,
+            repo_path=str(repo),
+            server=server,
+            thread=thread,
+            shutdown_timeout=shutdown_timeout,
+        )
 
-    server.should_exit = True
-    thread.join(timeout=10)
-    DBOS.destroy()
+        server.should_exit = True
+        thread.join(timeout=10)
+        DBOS.destroy()
 
 
 def _read_sse_until(client: httpx2.Client, path: str, marker: str) -> list[str]:
@@ -500,7 +480,7 @@ def test_events_stream_resume(live_server: LiveServer):
     """The SSE stream replays from the start or resumes after a seq cursor."""
     timeout = httpx2.Timeout(10.0, read=10.0)
     camp_id = str(uuid.uuid4())
-    with httpx2.Client(base_url=live_server.base_url, timeout=timeout) as client:
+    with live_server.client(timeout=timeout) as client:
         response = client.post(
             "/v0/campaigns",
             json=_create_body(camp_id, live_server.repo_path),
@@ -529,7 +509,7 @@ def test_events_stream_resume(live_server: LiveServer):
 def test_shutdown_with_sse_stream(live_server: LiveServer):
     """The server stops on should_exit even with an SSE stream held open"""
     camp_id = str(uuid.uuid4())
-    with httpx2.Client(base_url=live_server.base_url, timeout=10.0) as client:
+    with live_server.client() as client:
         response = client.post(
             "/v0/campaigns",
             json=_create_body(camp_id, live_server.repo_path),

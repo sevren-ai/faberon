@@ -35,7 +35,7 @@ The deployment image is one per Faberon server today (`container_image`), built 
 
 Default is Pi on the login node next to the brain (see [design.md](design.md)).
 
-- **Remote chat interface**: Pi on a laptop (or other machine) talking to Faberon over the network. Needs the API reachable off-host and the optional bearer token.
+- **Remote chat interface**: Pi on a laptop (or other machine) talking to Faberon off-host. Use SSH Unix socket forwarding, or design a separately authenticated network transport.
 
 ## CLI configuration
 

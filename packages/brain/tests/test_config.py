@@ -44,34 +44,32 @@ def test_load_invalid_toml(config_file):
 
 def test_get_reads_the_file(config_file):
     """config._get returns the file's value, or None when absent."""
-    assert config._get("api_token") is None
+    assert config._get("socket_path") is None
 
-    config_file.write_text('api_token = "from-file"\n')
-    assert config._get("api_token") == "from-file"
+    config_file.write_text('socket_path = "from-file"\n')
+    assert config._get("socket_path") == "from-file"
 
 
 def test_get_ignores_env_vars(config_file, monkeypatch: pytest.MonkeyPatch):
     """The file is the only source: a FABERON_* env var does not override it."""
-    config_file.write_text('api_token = "from-file"\n')
-    monkeypatch.setenv("FABERON_API_TOKEN", "from-env")
-    assert config._get("api_token") == "from-file"
+    config_file.write_text('socket_path = "from-file"\n')
+    monkeypatch.setenv("FABERON_SOCKET_PATH", "from-env")
+    assert config._get("socket_path") == "from-file"
 
 
-def test_api_url(config_file):
-    """api_url comes from the key, or derives from host and port."""
+def test_socket_path(config_file):
+    """socket_path comes from the required config key."""
     with pytest.raises(config.ConfigError):
-        config.api_url()  # no api_url, host, or port in the file
-    config_file.write_text('host = "127.0.0.1"\nport = 9100\n')
-    assert config.api_url() == "http://127.0.0.1:9100"
-    config_file.write_text('api_url = "http://elsewhere:9000/"\nport = 9100\n')
-    assert config.api_url() == "http://elsewhere:9000"
+        config.socket_path()
+    config_file.write_text('socket_path = "/tmp/faberon.sock"\n')
+    assert config.socket_path() == "/tmp/faberon.sock"
 
 
 def test_get_keeps_toml_types(config_file):
     """Values keep their TOML types: ints stay ints, strings stay strings."""
-    config_file.write_text('port = 9000\nhost = "0.0.0.0"\n')
-    assert config.port() == 9000
-    assert config.host() == "0.0.0.0"
+    config_file.write_text('slurm_gpus = 2\nmodel = "openrouter:x/y"\n')
+    assert config.slurm_gpus() == 2
+    assert config.model() == "openrouter:x/y"
 
 
 def test_required_accessors_raise(config_file):
@@ -79,10 +77,9 @@ def test_required_accessors_raise(config_file):
     for accessor in (
         config.database_url,
         config.model,
-        config.host,
-        config.port,
         config.proposer_timeout,
         config.state_dir,
+        config.socket_path,
         config.command_allowlist,
         config.exp_root,
     ):
@@ -92,7 +89,6 @@ def test_required_accessors_raise(config_file):
 
 def test_optional_accessors_return_none(config_file):
     """Optional settings return None; absence is the value, not a default."""
-    assert config.api_token() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
     assert config.readonly_root() is None
@@ -136,7 +132,7 @@ def test_write_roundtrip_and_permissions(config_file):
     config.write(
         config_file,
         {
-            "api_token": "tok:en",
+            "socket_path": "/tmp/faberon:api.sock",
             "database_url": "postgres:///faberon",
             "model": "openrouter:x/y",
             "executor": "slurm",
@@ -147,7 +143,7 @@ def test_write_roundtrip_and_permissions(config_file):
     mode = stat.S_IMODE(config_file.stat().st_mode)
     assert mode == 0o600
     loaded = config.load()
-    assert loaded["api_token"] == "tok:en"
+    assert loaded["socket_path"] == "/tmp/faberon:api.sock"
     assert loaded["slurm_gpus"] == 2
     assert loaded["env"] == {"OPENROUTER_API_KEY": "sk-or"}
 
@@ -155,7 +151,7 @@ def test_write_roundtrip_and_permissions(config_file):
 def test_write_creates_private_parent(tmp_path):
     """write creates a missing parent directory as owner-only."""
     path = tmp_path / "newdir" / "config.toml"
-    config.write(path, {"api_token": "tok"}, {})
+    config.write(path, {"socket_path": "/tmp/faberon.sock"}, {})
     mode = stat.S_IMODE(path.parent.stat().st_mode)
     assert mode == 0o700
 

@@ -9,7 +9,6 @@ these into its process at startup.
 import hashlib
 import json
 import os
-import secrets
 import tempfile
 import tomllib
 from pathlib import Path
@@ -20,11 +19,10 @@ from .schema.plan import ProgramPolicy
 _DEFAULT_CONFIG_PATH = Path("~/.config/faberon/config.toml").expanduser()
 
 # Built-in defaults for `faberon init`
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8000
 DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
+DEFAULT_SOCKET_PATH = os.path.join(DEFAULT_STATE_DIR, "faberon.sock")
 DEFAULT_EXP_ROOT = os.path.expanduser("~")
 DEFAULT_CONTAINER_IMAGE = os.path.join(DEFAULT_STATE_DIR, "faberon.sqsh")
 DEFAULT_JOB_PYTHON = "/usr/bin/python3"
@@ -175,24 +173,19 @@ def model() -> str:
     return _get("model", raise_on_none=True)
 
 
-def host() -> str:
-    """The address ``faberon serve`` binds to."""
-    return _get("host", raise_on_none=True)
-
-
-def port() -> int:
-    """The port ``faberon serve`` binds to."""
-    return int(_get("port", raise_on_none=True))
-
-
 def proposer_timeout() -> float:
     """Timeout (seconds) for one proposer LLM call."""
     return float(_get("proposer_timeout", raise_on_none=True))
 
 
 def state_dir() -> str:
-    """The local executor's private state directory."""
+    """Private runtime state, including the API socket and local job registry."""
     return _get("state_dir", raise_on_none=True)
+
+
+def socket_path() -> str:
+    """Unix socket used by the API and its local clients."""
+    return _get("socket_path", raise_on_none=True)
 
 
 def exp_root() -> str:
@@ -213,19 +206,6 @@ def command_allowlist() -> list[ProgramPolicy]:
             )
         seen.add(policy.program)
     return policies
-
-
-@overload
-def api_token(raise_on_none: Literal[True]) -> str: ...
-
-
-@overload
-def api_token(raise_on_none: bool = False) -> str | None: ...
-
-
-def api_token(raise_on_none: bool = False) -> str | None:
-    """The bearer token guarding the API; None leaves a local server unguarded."""
-    return _get("api_token", raise_on_none=raise_on_none)
 
 
 @overload
@@ -276,14 +256,6 @@ def max_time() -> int | None:
     return int(value) if value is not None else None
 
 
-def api_url() -> str:
-    """Where clients reach the server: ``api_url``, or derived from host/port."""
-    url = _get("api_url")
-    if url:
-        return str(url).rstrip("/")
-    return f"http://{host()}:{port()}"
-
-
 def env_table() -> dict[str, str]:
     """The credentials in the config file's ``[env]`` table."""
     return {key: str(value) for key, value in load().get("env", {}).items()}
@@ -293,11 +265,6 @@ def apply_env() -> None:
     """Export provider credentials from the config file."""
     for key, value in load().get("env", {}).items():
         os.environ[key] = str(value)
-
-
-def generate_token() -> str:
-    """A fresh API token."""
-    return secrets.token_urlsafe(32)
 
 
 def _toml_value(value: Any) -> str:

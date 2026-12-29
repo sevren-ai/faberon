@@ -87,10 +87,9 @@ def pytest_configure() -> None:
         values["database_url"] = test_url
     # The generated config must be complete, as serve demands.
     completing = {
-        "host": config.DEFAULT_HOST,
-        "port": config.DEFAULT_PORT,
         "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
         "state_dir": config.DEFAULT_STATE_DIR,
+        "socket_path": config.DEFAULT_SOCKET_PATH,
         "command_allowlist": [dict(e) for e in config.DEFAULT_COMMAND_ALLOWLIST],
     }
     for key, default in completing.items():

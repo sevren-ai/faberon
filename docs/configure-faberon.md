@@ -8,7 +8,7 @@ faberon init
 
 The wizard:
 
-- generates the API token
+- writes the API socket path
 - asks for the LLM model and the experiment repo root
 - asks for the account and an optional read-only data root when on a Slurm cluster
 - writes a default command allowlist (see below)
@@ -30,10 +30,7 @@ The wizard does not prompt for every default setting. Edit the config file direc
 | `container_image` | The container image file every Slurm job runs in. Required with the Slurm executor; see below. |
 | `job_python` | Interpreter in the job image used for the dependency sync (default `/usr/bin/python3`). Must exist in the image; the venv is built by i and no login-node interpreter is involved. Set it when your image's Python lives elsewhere. |
 | `readonly_root` | Allowlist root for a plan's `readonly_mounts` (datasets, weights a job may read). Unset: plans may not name data mounts. Entries may not overlap the experiment repo. |
-| `host` | Address `faberon serve` binds to (default `127.0.0.1`). |
-| `port` | Port `faberon serve` binds to (default `8000`). |
-| `api_url` | Where clients reach the server. Default: derived from `host` and `port`, so it cannot drift from them. Only set it for remote access. |
-| `api_token` | Bearer token guarding the API. |
+| `socket_path` | Unix domain socket for the brain, CLI, and chat interface (default `~/.local/share/faberon/faberon.sock`). It must be under `state_dir`. Filesystem ownership controls access. |
 | `database_url` | Postgres connection URL. |
 | `experiment_root` | Campaigns may only use experiment repos under this directory (default: your home directory). Creation rejects a `repo_path` outside it. |
 | `command_allowlist` | Per-program policy for a plan's `command` (see below). `faberon init` writes defaults and replaces an existing table only with your consent. Edit the `[[command_allowlist]]` entries directly. |
@@ -135,5 +132,5 @@ OPENAI_API_KEY = "<key>"
 ## Optional deployment knobs
 
 - `proposer_timeout`: timeout (in seconds) for one proposer LLM call (default 600).
-- `state_dir`: the local executor's private state directory (default `~/.local/share/faberon`). Holds one pid record per job for restart recovery.
+- `state_dir`: private runtime state (default `~/.local/share/faberon`). Holds the API socket and one pid record per local job for restart recovery. The socket's parent directory has mode `0700`.
 - `max_time`: walltime cap in minutes; can only lower a plan's walltime, never raise it. Absent means no cap.

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,12 +11,7 @@ from uuid import UUID
 import dbos._recovery
 from dbos import DBOS, DBOSConfig, SetWorkflowID
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware import Middleware
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request as StarletteRequest
-from starlette.responses import Response
-from starlette.types import ASGIApp
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from .. import __version__, config
 from ..executor import Executor
@@ -63,7 +58,6 @@ from .models import (
 )
 
 _HEALTHZ_PATH = "/healthz"
-RequestResponseEndpoint = Callable[[StarletteRequest], Awaitable[Response]]
 
 # How long uvicorn waits before cancelling open connections at shutdown, such
 # as an SSE stream. This would otherwise deadlock.
@@ -339,30 +333,10 @@ def _launch_campaign(
     )
 
 
-class BearerAuthMiddleware(BaseHTTPMiddleware):
-    """Reject requests missing the expected bearer token."""
-
-    def __init__(self, app: ASGIApp, token: str) -> None:
-        super().__init__(app)
-        self._token = token
-
-    async def dispatch(
-        self, request: StarletteRequest, call_next: RequestResponseEndpoint
-    ) -> Response:
-        # health checks do not need the token
-        if request.url.path == _HEALTHZ_PATH:
-            return await call_next(request)
-        auth = request.headers.get("Authorization", "")
-        if auth == f"Bearer {self._token}":
-            return await call_next(request)
-        return JSONResponse(status_code=401, content={"detail": "unauthorized"})
-
-
 def create_app(
     executor: Executor,
     *,
     config_name: str = "default",
-    auth_token: str | None = None,
     no_recover: bool = False,
     max_gpus: int | None = None,
 ) -> FastAPI:
@@ -427,16 +401,10 @@ def create_app(
             proposer.close()
             ledger.close()
 
-    middleware = (
-        [Middleware(BearerAuthMiddleware, token=auth_token)]
-        if auth_token is not None
-        else []
-    )
     app = FastAPI(
         title="Faberon",
         version=__version__,
         lifespan=lifespan,
-        middleware=middleware,
     )
     _register_routes(app)
     return app
@@ -445,7 +413,6 @@ def create_app(
 def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: Slurm executor from the config file."""
     account = config.slurm_account(raise_on_none=True)
-    token = config.api_token(raise_on_none=True)
     gpus = config.slurm_gpus(raise_on_none=True)
     executor = SlurmExecutor(
         account=account,
@@ -453,17 +420,13 @@ def create_app_slurm(*, no_recover: bool = False) -> FastAPI:
         max_gpus=gpus,
         max_walltime=config.max_time(),
     )
-    return create_app(
-        executor=executor, auth_token=token, no_recover=no_recover, max_gpus=gpus
-    )
+    return create_app(executor=executor, no_recover=no_recover, max_gpus=gpus)
 
 
 def create_app_local(*, no_recover: bool = False) -> FastAPI:
     """Uvicorn entrypoint: local executor from the config file."""
     executor = LocalExecutor(config.state_dir(), max_walltime=config.max_time())
-    return create_app(
-        executor=executor, auth_token=config.api_token(), no_recover=no_recover
-    )
+    return create_app(executor=executor, no_recover=no_recover)
 
 
 def _register_routes(app: FastAPI) -> None:

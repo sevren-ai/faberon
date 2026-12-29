@@ -30,12 +30,14 @@ _POSTGRES_ENV_PATH = Path("~/.config/faberon/postgres.env").expanduser()
 
 # Settings init writes without prompting
 _UNPROMPTED_SETTINGS = {
-    "host": config.DEFAULT_HOST,
-    "port": config.DEFAULT_PORT,
     "proposer_timeout": config.DEFAULT_PROPOSER_TIMEOUT,
     "state_dir": config.DEFAULT_STATE_DIR,
+    "socket_path": config.DEFAULT_SOCKET_PATH,
     "command_allowlist": config.DEFAULT_COMMAND_ALLOWLIST,
 }
+
+# TCP and bearer-token settings removed by the Unix socket transport.
+_OBSOLETE_SETTINGS = {"api_token", "api_url", "host", "port"}
 
 # Settings init asks about
 _PROMPTED_SETTINGS = [
@@ -50,7 +52,7 @@ def _get_required_settings(executor_name: str | None) -> list[str]:
     """Every key that should be in the config."""
     required = [*_PROMPTED_SETTINGS, *_UNPROMPTED_SETTINGS]
     if executor_name == "slurm":
-        required += ["api_token", "slurm_account", "slurm_gpus"]
+        required += ["slurm_account", "slurm_gpus"]
     return required
 
 
@@ -100,23 +102,19 @@ def _main(
 def _make_client() -> Iterator[httpx2.Client]:
     """Build an API client from the config file, or exit with guidance"""
     try:
-        base_url = config.api_url()
-        token = config.api_token()
+        socket_path = str(Path(config.socket_path()).expanduser())
     except config.ConfigError as exc:
         echo(str(exc), err=True)
         raise typer.Exit(code=2) from None
-    if not token:
-        echo(f"no API token in {config.config_path()}: run `faberon init`", err=True)
-        raise typer.Exit(code=2)
     client = httpx2.Client(
-        base_url=base_url,
-        headers={"Authorization": f"Bearer {token}"},
+        base_url="http://localhost",
+        transport=httpx2.HTTPTransport(uds=socket_path),
         timeout=None,
     )
     try:
         yield client
     except httpx2.ConnectError:
-        echo(f"Cannot reach the Faberon server at {base_url}", err=True)
+        echo(f"Cannot reach the Faberon server at {socket_path}", err=True)
         raise typer.Exit(code=1) from None
     finally:
         client.close()
@@ -221,13 +219,20 @@ def serve(
             err=True,
         )
         raise typer.Exit(code=2)
+    state_dir = Path(settings["state_dir"]).expanduser().resolve()
+    socket_path = Path(settings["socket_path"]).expanduser().resolve()
+    if socket_path == state_dir or not socket_path.is_relative_to(state_dir):
+        echo("socket_path must name a socket file under state_dir", err=True)
+        raise typer.Exit(code=2)
+    socket_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(socket_path.parent, 0o700)
     echo(f"executor: {name}")
     echo(f"database: {_redact(settings['database_url'])}")
     echo(f"model:    {settings['model']}")
+    echo(f"socket:   {socket_path}")
     uvicorn.run(
         functools.partial(factories[name], no_recover=no_recover),
-        host=settings["host"],
-        port=int(settings["port"]),
+        uds=str(socket_path),
         factory=True,
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_TIMEOUT,
     )
@@ -439,7 +444,7 @@ def init(
     """Set up Faberon: write the config file and create the database.
 
     Requires a running Postgres.
-    Generates the API token and records the model and executor settings.
+    Writes the API socket path and records the model and executor settings.
     Writes a default command allowlist when the config has none. An existing
     one is kept, unless it matches a known shipped default set and the
     replacement prompt is accepted; a kept table is stamped as reviewed.
@@ -521,7 +526,6 @@ def init(
         )
         raise typer.Exit(code=2)
 
-    token = existing.get("api_token") or config.generate_token()
     model = _ask(
         "LLM model (for example openrouter:provider/model)",
         default=existing.get("model"),
@@ -576,11 +580,14 @@ def init(
         echo(f"unknown executor {executor!r}: expected slurm or local", err=True)
         raise typer.Exit(code=2)
 
-    # Write all configuration settings
-    values = {key: value for key, value in existing.items() if key != "env"}
+    # Write all configuration settings, dropping the old TCP and token keys.
+    values = {
+        key: value
+        for key, value in existing.items()
+        if key != "env" and key not in _OBSOLETE_SETTINGS
+    }
     values.update(
         {
-            "api_token": token,
             "database_url": db_url,
             "model": model,
             "executor": executor,
