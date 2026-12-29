@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Check } from "typebox/value";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { FaberonClient } from "../../src/api/client.js";
 import { createSuccessorTool } from "../../src/tools/create-successor.js";
@@ -35,6 +36,15 @@ describe("createSuccessorTool", () => {
   function ctxWith(confirm: unknown, hasUI = true): ExtensionToolContext {
     return { hasUI, ui: { confirm } } as unknown as ExtensionToolContext;
   }
+
+  it("accepts a zero budget and rejects a negative budget", () => {
+    expect(Check(tool.parameters, { ...params, budget_gpu_hours: 0 })).toBe(
+      true,
+    );
+    expect(Check(tool.parameters, { ...params, budget_gpu_hours: -1 })).toBe(
+      false,
+    );
+  });
 
   it("creates the successor after the human confirms in the UI", async () => {
     mockGetCampaign();

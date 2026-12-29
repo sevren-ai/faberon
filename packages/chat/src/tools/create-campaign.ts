@@ -88,8 +88,8 @@ export const planSchema = Type.Object({
     description: "Metric value of the starting commit.",
   }),
   budget_gpu_hours: Type.Number({
-    description: "Total GPU-hour budget.",
-    exclusiveMinimum: 0,
+    description: "Total GPU-hour budget. Set to 0 only when gpus is 0.",
+    minimum: 0,
   }),
   max_experiments: Type.Integer({
     description: "Maximum number of experiments.",
@@ -104,9 +104,9 @@ export const planSchema = Type.Object({
   ),
   gpus: Type.Optional(
     Type.Integer({
-      description: "GPUs requested per job.",
+      description: "GPUs requested per job. Use 0 for CPU-only jobs.",
       default: 1,
-      minimum: 1,
+      minimum: 0,
     }),
   ),
   walltime: Type.Integer({

@@ -498,7 +498,11 @@ def test_no_conflict_with_ended_campaigns(api: ApiFixture):
 
 
 def _run_campaign(
-    api: ApiFixture, camp_id: str, *, keep_metric: str | None = None
+    api: ApiFixture,
+    camp_id: str,
+    *,
+    keep_metric: str | None = None,
+    plan_overrides: dict | None = None,
 ) -> None:
     """Create a campaign and wait for it to end.
 
@@ -509,9 +513,9 @@ def _run_campaign(
         out = Path(api.repo_path) / ".faberon" / f"{camp_id}:1.out"
         out.parent.mkdir(exist_ok=True)
         out.write_text(f"val_bpb: {keep_metric}\n")
-    response = api.client.post(
-        "/v0/campaigns", json=_create_body(camp_id, api.repo_path)
-    )
+    body = _create_body(camp_id, api.repo_path)
+    body["plan"].update(plan_overrides or {})
+    response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 201
     DBOS.retrieve_workflow(response.json()["workflow_id"]).get_result()
 
@@ -534,6 +538,34 @@ def _create_successor(api: ApiFixture, pred_id: str, **overrides) -> str:
     assert response.status_code == 201
     DBOS.retrieve_workflow(response.json()["workflow_id"]).get_result()
     return body["campaign_id"]
+
+
+def test_successor_zero_budget(api: ApiFixture):
+    """A CPU-only successor disables its GPU budget and reaches the cap."""
+    pred_id = str(uuid.uuid4())
+    _run_campaign(api, pred_id, plan_overrides={"gpus": 0})
+
+    camp_id = _create_successor(api, pred_id, budget_gpu_hours=0)
+
+    info = api.client.get(f"/v0/campaigns/{camp_id}").json()
+    assert info["campaign"]["plan"]["gpus"] == 0
+    assert info["campaign"]["plan"]["budget_gpu_hours"] == 0
+    assert info["stop_reason"] == "max_experiments"
+
+
+def test_successor_gpus(api: ApiFixture):
+    """A GPU-requesting successor cannot disable its GPU budget."""
+    pred_id = str(uuid.uuid4())
+    _run_campaign(api, pred_id)
+
+    response = api.client.post(
+        f"/v0/campaigns/{pred_id}/successor",
+        json=_successor_body(budget_gpu_hours=0),
+    )
+
+    assert response.status_code == 422
+    assert "zero only when gpus is 0" in response.json()["detail"]
+    assert api.executor.submit_count == 3
 
 
 def test_successor(api: ApiFixture):

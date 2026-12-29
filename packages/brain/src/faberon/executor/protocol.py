@@ -33,7 +33,7 @@ class SubmitRequest(BaseModel):
     argv: list[str] = Field(min_length=1)
     submission_key: str = Field(min_length=1)
     walltime: int = Field(gt=0)  # in minutes
-    gpus: int = Field(default=1, ge=1)
+    gpus: int = Field(default=1, ge=0)
     output_path: str = Field(min_length=1)
     cwd: str = Field(min_length=1)
     sha: str = Field(min_length=1)
@@ -45,7 +45,7 @@ class SubmitResult(BaseModel):
     (after potential clamping)."""
 
     job_id: str = Field(min_length=1)
-    gpus: int = Field(ge=1)
+    gpus: int = Field(ge=0)
     walltime: int = Field(gt=0)  # in minutes
 
 

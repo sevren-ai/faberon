@@ -33,6 +33,16 @@ describe("planSchema", () => {
     expect(Check(planSchema, plan)).toBe(true);
   });
 
+  it("accepts a CPU-only plan with a zero GPU budget", () => {
+    const plan = samplePlan({ gpus: 0, budget_gpu_hours: 0 });
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
+  it("rejects negative GPU counts and budgets", () => {
+    expect(Check(planSchema, samplePlan({ gpus: -1 }))).toBe(false);
+    expect(Check(planSchema, samplePlan({ budget_gpu_hours: -1 }))).toBe(false);
+  });
+
   it("rejects a metric name that includes comments or spaces", () => {
     const plan = samplePlan({ metric: "val_bpb (lower = better)" });
     expect(Check(planSchema, plan)).toBe(false);

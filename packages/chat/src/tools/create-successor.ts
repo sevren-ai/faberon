@@ -28,8 +28,9 @@ export function createSuccessorTool(client: FaberonClient) {
         description: "UUID of the finished campaign to succeed.",
       }),
       budget_gpu_hours: Type.Number({
-        description: "Fresh total GPU-hour budget for the successor.",
-        exclusiveMinimum: 0,
+        description:
+          "Fresh total GPU-hour budget. Use 0 only for a CPU-only predecessor.",
+        minimum: 0,
       }),
       max_experiments: Type.Integer({
         description: "Fresh maximum number of experiments for the successor.",
