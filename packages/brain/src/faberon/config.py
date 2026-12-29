@@ -3,7 +3,7 @@
 The TOML config file is written by ``faberon init`` and it's the only configuration
 mechanism.
 An ``[env]`` table in the file carries provider credentials. The server exports
-these into its process at startup without overwriting variables that are already set.
+these into its process at startup.
 """
 
 import hashlib
@@ -290,9 +290,9 @@ def env_table() -> dict[str, str]:
 
 
 def apply_env() -> None:
-    """Export the config file's ``[env]`` table, keeping variables already set."""
+    """Export provider credentials from the config file."""
     for key, value in load().get("env", {}).items():
-        os.environ.setdefault(key, str(value))
+        os.environ[key] = str(value)
 
 
 def generate_token() -> str:
