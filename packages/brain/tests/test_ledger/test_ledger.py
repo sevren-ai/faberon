@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from faberon import config
 from faberon.ledger import (
@@ -126,6 +127,47 @@ def test_migration(ledger, monkeypatch: pytest.MonkeyPatch):
             "ALTER TABLE campaigns DROP COLUMN IF EXISTS migration_probe"
         )
         _restore_stamp(ledger)
+
+
+def test_edit_policy_migration(ledger):
+    """Version 1 plans and creation events gain equivalent edit policies."""
+    camp_id = uuid.uuid4()
+    plan = make_plan()
+    ledger.create_campaign(
+        camp_id,
+        str(camp_id),
+        plan,
+        "/repo/a",
+        30.0,
+        branch="main",
+        start_sha="a",
+    )
+    # mimic legacy data
+    legacy_plan = plan.model_dump(mode="json")
+    edit_policy = legacy_plan.pop("edit_policy")
+    legacy_plan["target_file"] = edit_policy["paths"][0]
+    ledger._conn.execute(
+        "UPDATE campaigns SET plan = %s WHERE campaign_id = %s",
+        (Jsonb(legacy_plan), str(camp_id)),
+    )
+    ledger._conn.execute(
+        "UPDATE events SET payload = %s WHERE campaign_id = %s",
+        (Jsonb(legacy_plan), str(camp_id)),
+    )
+    ledger._conn.execute("UPDATE schema_version SET version = 1")
+
+    # perform the actual migration
+    assert ensure_schema(ledger._conn, migrate=True) == 1
+
+    campaign = ledger.get_campaign(camp_id)
+    assert campaign is not None
+    assert campaign.plan == plan
+    created = next(ledger.tail(camp_id))
+    assert created.payload == plan.model_dump(mode="json")
+    assert "target_file" not in created.payload
+    assert created.payload["edit_policy"] == edit_policy
+    row = ledger._conn.execute("SELECT version FROM schema_version").fetchone()
+    assert row == (SCHEMA_VERSION,)
 
 
 def test_migration_failure(ledger, monkeypatch: pytest.MonkeyPatch):
