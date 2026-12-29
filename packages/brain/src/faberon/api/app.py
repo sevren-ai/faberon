@@ -29,9 +29,7 @@ from ..schema.plan import (
     ProgramPolicy,
     ResearchPlan,
     check_command,
-    read_target_text,
     resolve_readonly_mounts,
-    resolve_target_in_repo,
 )
 from ..workflow import (
     AgentProposer,
@@ -49,10 +47,12 @@ from ..workflow.tree import (
     ensure_exclude,
     get_branch_tip,
     get_current_head,
+    get_file_mode,
     get_uncommitted_changes,
     get_untracked_files,
     has_commits,
     is_tracked_file,
+    read_text_at,
 )
 from .models import (
     CampaignCreate,
@@ -178,12 +178,6 @@ def _launch_campaign(
                     ),
                 )
 
-    # Reject a target file that escapes the repo before starting anything.
-    try:
-        resolve_target_in_repo(repo_path, plan.target_file)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-
     # Data mounts stay under the deployment's allowlist root.
     try:
         resolved_mounts = resolve_readonly_mounts(
@@ -232,16 +226,23 @@ def _launch_campaign(
             detail="repo has no commits, make an initial commit first",
         )
 
-    # The target must be a text file.
-    try:
-        read_target_text(repo_path, plan.target_file)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-
     if succession_sha is not None:
         start_sha = succession_sha
     else:
         start_sha = get_current_head(repo)
+
+    # Configured paths are tracked regular files at the campaign start commit.
+    for path in plan.edit_policy.paths:
+        try:
+            mode = get_file_mode(repo, start_sha, path)
+            if plan.edit_policy.mode == "only":
+                read_text_at(repo, start_sha, path)
+            if mode not in {"100644", "100755"}:
+                raise ValueError(
+                    f"edit policy path {path!r} is not a tracked regular file"
+                )
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     # A repo with uncommited changes is not allowed
     dirty = get_uncommitted_changes(repo)

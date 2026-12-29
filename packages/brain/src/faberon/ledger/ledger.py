@@ -70,13 +70,38 @@ CREATE TABLE IF NOT EXISTS schema_version (
 """
 
 # The schema this Faberon version expects. Bump on every schema change.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Ordered migration steps: _MIGRATIONS[n] upgrades a database at version n
 # to n + 1. Every schema change adds one entry and bumps SCHEMA_VERSION.
 # The key is the version it migrates FROM, so the first entry lands at
 # key 1: {1: [...]} with SCHEMA_VERSION = 2.
-_MIGRATIONS: dict[int, list[LiteralString]] = {}
+_MIGRATIONS: dict[int, list[LiteralString]] = {
+    1: [
+        """
+        UPDATE campaigns
+        SET plan = (plan - 'target_file') || jsonb_build_object(
+            'edit_policy', jsonb_build_object(
+                'mode', 'only',
+                'paths', jsonb_build_array(plan->>'target_file'),
+                'allow_new_files', false
+            )
+        )
+        WHERE plan ? 'target_file'
+        """,
+        """
+        UPDATE events
+        SET payload = (payload - 'target_file') || jsonb_build_object(
+            'edit_policy', jsonb_build_object(
+                'mode', 'only',
+                'paths', jsonb_build_array(payload->>'target_file'),
+                'allow_new_files', false
+            )
+        )
+        WHERE type = 'campaign.created' AND payload ? 'target_file'
+        """,
+    ]
+}
 
 
 class SchemaError(Exception):

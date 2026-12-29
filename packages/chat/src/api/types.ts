@@ -18,10 +18,16 @@ export interface ProgramPolicy {
   inner_command: boolean;
 }
 
+export interface EditPolicy {
+  mode: "only" | "all_except";
+  paths: string[];
+  allow_new_files: boolean;
+}
+
 export interface ResearchPlan {
   goal: string;
   command: Command;
-  target_file: string;
+  edit_policy: EditPolicy;
   metric: string;
   baseline: number;
   budget_gpu_hours: number;
@@ -64,13 +70,21 @@ export interface CommandInput {
   args?: string[];
 }
 
+export type EditPolicyInput = Omit<EditPolicy, "allow_new_files"> & {
+  allow_new_files?: boolean;
+};
+
 /**
  * Plan shape accepted on writes: the command may be a bare string, which the
  * brain splits shell-style, or the structured form. Reads always show the
- * structured form.
+ * structured form and defaulted values.
  */
-export type ResearchPlanInput = Omit<ResearchPlan, "command"> & {
+export type ResearchPlanInput = Omit<
+  ResearchPlan,
+  "command" | "edit_policy"
+> & {
   command: string | CommandInput;
+  edit_policy: EditPolicyInput;
 };
 
 /** POST /v0/campaigns body. */

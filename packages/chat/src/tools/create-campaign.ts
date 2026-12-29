@@ -69,11 +69,16 @@ export const planSchema = Type.Object({
     minLength: 1,
   }),
   command: commandSchema,
-  target_file: Type.String({
-    description:
-      "Path of the file the proposer edits, relative to the repo root, " +
-      "e.g. 'train.py'.",
-    minLength: 1,
+  edit_policy: Type.Object({
+    mode: Type.Union([Type.Literal("only"), Type.Literal("all_except")]),
+    paths: Type.Array(
+      Type.String({
+        description: "Repository-relative file path, e.g. 'train.py'.",
+        minLength: 1,
+      }),
+      { description: "Files allowed or denied by the edit policy." },
+    ),
+    allow_new_files: Type.Optional(Type.Boolean({ default: false })),
   }),
   metric: Type.String({
     description:
@@ -153,7 +158,7 @@ export function createCampaignTool(client: FaberonClient) {
           "Plan:",
           formatPlanForConfirm(plan),
           "",
-          `Faberon starts a campaign that edits ${plan.target_file} and runs experiments until the budget is spent or a stop condition is met.`,
+          `Faberon starts a campaign with edit policy ${JSON.stringify(plan.edit_policy)} and runs experiments until the budget is spent or a stop condition is met.`,
         ].join("\n"),
       );
       if (!confirmed) {

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from faberon.executor import JobInfo, JobState, SubmitRequest, SubmitResult
 from faberon.schema import Event, ResearchPlan
+from faberon.schema.plan import read_target_text
 from faberon.workflow.models import Proposal
 
 _STATE_FILE = "executor_state.json"
@@ -33,11 +34,19 @@ class FakeProposer:
         self,
         campaign_id: UUID,
         plan: ResearchPlan,
-        current_content: str,
+        repo_path: str,
     ) -> Proposal:
         self.proposal_count += 1
+        paths = (
+            plan.edit_policy.paths if plan.edit_policy.mode == "only" else ["train.py"]
+        )
+        files = {
+            path: read_target_text(repo_path, path)
+            + f"# experiment {self.proposal_count}\n"
+            for path in paths
+        }
         return Proposal(
-            content=current_content + f"# experiment {self.proposal_count}\n",
+            files=files,
             title=f"test proposal {self.proposal_count}",
             rationale=f"rationale for test proposal {self.proposal_count}",
         )

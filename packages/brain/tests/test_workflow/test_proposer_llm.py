@@ -41,8 +41,9 @@ def train():
 '''
 
 
-def test_proposer_with_llm():
+def test_proposer_with_llm(repo):
     """The configured model proposes parseable Python after reading its tools."""
+    (repo / "train.py").write_text(_BASELINE)
     campaign_id = uuid.uuid4()
     events = FakeEvents(
         [
@@ -65,11 +66,11 @@ def test_proposer_with_llm():
     proposer = AgentProposer.from_config(events)
 
     with capture_run_messages() as messages:
-        proposal = proposer.propose(campaign_id, make_plan(), _BASELINE)
+        proposal = proposer.propose(campaign_id, make_plan(), str(repo))
     assert isinstance(proposal, Proposal)
 
     # Ensure this is parseable Python
-    ast.parse(proposal.content)
+    ast.parse(proposal.files["train.py"])
 
     # The model read the file and the history instead of proposing blind.
     tools_used = {

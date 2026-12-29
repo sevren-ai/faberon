@@ -47,6 +47,36 @@ def test_commit_file_errors(tmp_path: Path) -> None:
         tree.commit_file(repo, "missing.py", "super interesting missing file")
 
 
+def test_commit_files(tmp_path: Path) -> None:
+    """One commit contains all and only the returned file replacements."""
+    repo = make_repo(tmp_path, _BASELINE_EXPERIMENT)
+    (repo / "config.py").write_text("VALUE = 1\n")
+    _git(repo, "add", "config.py")
+    _git(repo, "commit", "-m", "add config")
+    (repo / "train.py").write_text("experiment A\n")
+    (repo / "config.py").write_text("VALUE = 2\n")
+
+    result = tree.commit_files(
+        repo, ["train.py", "config.py"], "A multi-file experiment"
+    )
+
+    assert result.sha == _get_head(repo)
+    changed = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
+    assert changed.splitlines() == ["config.py", "train.py"]
+
+
+def test_commit_files_rejects_unrelated_changes(tmp_path: Path) -> None:
+    """A scoped commit refuses changes outside the returned paths."""
+    repo = make_repo(tmp_path, _BASELINE_EXPERIMENT)
+    head = _get_head(repo)
+    (repo / "train.py").write_text("experiment A\n")
+    (repo / "notes.txt").write_text("unrelated\n")
+
+    with pytest.raises(RuntimeError, match="unrelated changes: notes.txt"):
+        tree.commit_files(repo, ["train.py"], "A scoped experiment")
+    assert _get_head(repo) == head
+
+
 def test_is_tracked_file(tmp_path: Path) -> None:
     """Tracked files are committed content; untracked and ignored ones are not."""
     repo = make_repo(tmp_path, _BASELINE_EXPERIMENT)

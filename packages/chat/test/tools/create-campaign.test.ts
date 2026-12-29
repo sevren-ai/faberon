@@ -33,6 +33,17 @@ describe("planSchema", () => {
     expect(Check(planSchema, plan)).toBe(true);
   });
 
+  it("accepts an all_except policy with new files", () => {
+    const plan = samplePlan({
+      edit_policy: {
+        mode: "all_except",
+        paths: ["eval.py"],
+        allow_new_files: true,
+      },
+    });
+    expect(Check(planSchema, plan)).toBe(true);
+  });
+
   it("rejects a metric name that includes comments or spaces", () => {
     const plan = samplePlan({ metric: "val_bpb (lower = better)" });
     expect(Check(planSchema, plan)).toBe(false);
@@ -113,7 +124,9 @@ describe("createCampaignTool", () => {
       `"goal": "Lower val_bpb on the baseline task"`,
       `"program": "python3"`,
       `"train.py"`,
-      `"target_file": "train.py"`,
+      `"edit_policy": {`,
+      `"mode": "only"`,
+      `"allow_new_files": false`,
       `"metric": "val_bpb"`,
       `"baseline": 1.23`,
       `"budget_gpu_hours": 10`,

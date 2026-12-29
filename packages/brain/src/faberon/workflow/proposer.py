@@ -1,12 +1,12 @@
-"""Pydantic AI proposer for single-file experiments."""
+"""Pydantic AI proposer for multi-file experiments."""
 
-import ast
 import asyncio
 import contextvars
 import threading
 from collections.abc import Awaitable, Callable
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -18,7 +18,8 @@ from pydantic_ai.settings import ModelSettings
 
 from .. import config
 from ..schema.events import Event
-from ..schema.plan import ResearchPlan
+from ..schema.plan import EditPolicy, ResearchPlan
+from .edits import read_tracked_file, validate_replacements
 from .models import Proposal
 
 
@@ -29,13 +30,13 @@ class CampaignEventReader(Protocol):
 
 
 class ExperimentProposer(Protocol):
-    """Produces one validated replacement for the target file."""
+    """Produces validated replacements keyed by repository-relative path."""
 
     def propose(
         self,
         campaign_id: UUID,
         plan: ResearchPlan,
-        current_content: str,
+        repo_path: str,
     ) -> Proposal: ...
 
 
@@ -45,8 +46,8 @@ class ProposalContext:
 
     events: CampaignEventReader
     campaign_id: UUID
-    current_content: str
-    target_file: str
+    repo_path: str
+    edit_policy: EditPolicy
 
 
 class AgentProposer:
@@ -57,13 +58,15 @@ class AgentProposer:
     """
 
     _prompt = (
-        "Propose one focused ML experiment. Read the target file and the "
-        "campaign history before deciding. Return the complete replacement "
-        "file, a title, and a rationale. The title is a one-line summary of "
-        "the change, at most 55 characters; it becomes the git commit "
-        "message. The rationale is a paragraph explaining the hypothesis, "
-        "what changed relative to prior runs, and what each outcome would "
-        "tell us. The replacement must differ from the current file."
+        "Propose one focused ML experiment. Read the tracked files you need "
+        "and the campaign history before deciding. Return complete replacements "
+        "for every changed file in files, keyed by repository-relative path, "
+        "along with a title and a rationale. Every returned file must differ "
+        "from its current contents and satisfy the edit policy. The title is "
+        "a one-line summary of the change, at most 55 characters; it becomes "
+        "the git commit message. The rationale is a paragraph explaining the "
+        "hypothesis, what changed relative to prior runs, and what each outcome "
+        "would tell us."
     )
 
     def __init__(
@@ -84,9 +87,12 @@ class AgentProposer:
         )
 
         @self._agent.tool
-        def read_target_file(ctx: RunContext[ProposalContext]) -> str:
-            """Return the current target file."""
-            return ctx.deps.current_content
+        def read_file(ctx: RunContext[ProposalContext], path: str) -> str:
+            """Return one tracked UTF-8 file from the experiment repository."""
+            try:
+                return read_tracked_file(Path(ctx.deps.repo_path), path)
+            except ValueError as e:
+                raise ModelRetry(str(e)) from e
 
         @self._agent.tool
         def read_experiment_history(ctx: RunContext[ProposalContext]) -> list[Event]:
@@ -94,21 +100,15 @@ class AgentProposer:
             return ctx.deps.events.get_campaign_events(ctx.deps.campaign_id)
 
         @self._agent.output_validator
-        def validate_content(
+        def validate_files(
             ctx: RunContext[ProposalContext], proposal: Proposal
         ) -> Proposal:
-            if proposal.content == ctx.deps.current_content:
-                raise ModelRetry(
-                    "The proposed file content is identical to the current target file."
+            try:
+                validate_replacements(
+                    Path(ctx.deps.repo_path), ctx.deps.edit_policy, proposal.files
                 )
-            # Python targets get a syntax check
-            if ctx.deps.target_file.lower().endswith(".py"):
-                try:
-                    ast.parse(proposal.content)
-                except SyntaxError as e:
-                    raise ModelRetry(
-                        f"The proposed file content is not valid Python: {e}"
-                    ) from e
+            except ValueError as e:
+                raise ModelRetry(str(e)) from e
             return proposal
 
     @classmethod
@@ -124,9 +124,9 @@ class AgentProposer:
         self,
         campaign_id: UUID,
         plan: ResearchPlan,
-        current_content: str,
+        repo_path: str,
     ) -> Proposal:
-        """Propose one replacement using the plan and current campaign state.
+        """Propose replacements using the plan and current campaign state.
 
         Raises ``TimeoutError`` after ``timeout`` seconds. When the model's
         output is rejected on every retry, raises ``UnexpectedModelBehavior``
@@ -135,10 +135,7 @@ class AgentProposer:
         prompt = (
             f"Goal: {plan.goal}\n"
             f"Metric: {plan.metric} (lower is better)\n"
-            f"Current {plan.target_file}:\n"
-            "<target_file>\n"
-            f"{current_content}\n"
-            "</target_file>"
+            f"Edit policy: {plan.edit_policy.model_dump_json()}"
         )
         # Two layers of timeout.
         # 1. Via the model client's HTTP request (some providers ignore it)
@@ -154,8 +151,8 @@ class AgentProposer:
                     deps=ProposalContext(
                         events=self._events,
                         campaign_id=campaign_id,
-                        current_content=current_content,
-                        target_file=plan.target_file,
+                        repo_path=repo_path,
+                        edit_policy=plan.edit_policy,
                     ),
                 ),
             )
