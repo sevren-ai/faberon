@@ -4,7 +4,7 @@
 
 ## 1. Purpose
 
-A harness that runs LLM/ML research autonomously: it proposes experiments, submits training jobs to Slurm, waits durably for results, judges them against stated expectations, and decides what to try next. Every decision is recorded in an auditable ledger, and humans can steer the system at any time.
+A harness that runs LLM/ML research autonomously: it proposes experiments, submits training jobs to Slurm, waits durably for results, records their outcomes, and decides what to try next. Every decision is recorded in an auditable ledger, and humans can steer the system at any time.
 
 Requirements:
 * **autonomy**: end-to-end agent loop
@@ -53,17 +53,17 @@ Design rule: **one brain**. The CLI/chat interface and the drafter propose; the 
 
 ## 3. Key Mechanisms
 
-**Durable Slurm loop.** Workflow: submit (idempotent on `submission_key`) → wait → judge → decide next. Completion detection is **poll-first** (`DBOS.sleep` + local `sacct`) because compute-node to login-node HTTP egress is unverified. The Slurm-epilog `curl` webhook (`DBOS.send` → `recv`) drops in later as a fast path with no workflow changes. The executor sits behind a narrow `submit`/`status`/`cancel` interface: the real Slurm adapter first, a fake-subprocess shim for off-cluster unit tests. A DBOS queue (`concurrency=N`) caps parallel jobs.
+**Durable Slurm loop.** Workflow: propose → submit (idempotent on `submission_key`) → wait → record outcome → decide next. Completion detection is **poll-first** (`DBOS.sleep` + local `sacct`) because compute-node to login-node HTTP egress is unverified. The Slurm-epilog `curl` webhook (`DBOS.send` → `recv`) drops in later as a fast path with no workflow changes. The executor sits behind a narrow `submit`/`status`/`cancel` interface: the real Slurm adapter first, a fake-subprocess shim for off-cluster unit tests. A DBOS queue (`concurrency=N`) caps parallel jobs.
 
 **Event ledger.** Append-only, in Postgres (queryable). Families: `campaign.*`, `experiment.*`, `intervention.*`, `idea.injected`, `budget.*`, `approval.*`. Every event carries actor, reason, and a plan-clause reference. The ledger, plus a living research-notes file, is the source of truth a fresh agent re-orients from. No process's memory is authoritative.
 
 **Why not JSONL-only?** (1) Durability *is* Postgres: DBOS checkpoints every step, sleep, and signal there, and files would mean re-implementing durable execution. (2) The design needs atomicity (submission keys, queue-slot claims, exactly-once on retry), which files cannot provide, especially on the NFS home directories typical of login nodes. (3) The ledger is queried ("what worked, budget burned"), not just read.
 
-**Campaign bootstrap.** The drafter's intake produces the plan. Validation in the brain is the sole acceptance gate. Approval writes `campaign.created` and starts the loop. Amendments are events (`campaign.amended`), never edits: runs are judged against the rules in force at their time.
+**Campaign bootstrap.** The drafter's intake produces the plan. Validation in the brain is the sole acceptance gate. Approval writes `campaign.created` and starts the loop. Amendments are events (`campaign.amended`), never edits: outcomes are interpreted under the rules in force at their time.
 
 **Human steering.** `POST /campaigns/{id}/ideas` wraps `DBOS.send`: the idea lands in the ledger and the agent weighs it at its next decision boundary. Advisory is the default; an imperative mode that forces execution is a config flag, recorded per event. Approvals for gated actions use the same signal path. Human and agent actions are the same kind of event.
 
-**Judgment.** Each experiment's hypothesis and expected metric movement are recorded up front. Outcomes are scored with a robust confidence measure (e.g. MAD-based) before keep/discard. Optional eval-suite non-regression acts as backpressure.
+**Judgment.** Each experiment's hypothesis and expected metric movement are recorded up front. Outcomes are scored with a robust confidence measure (e.g. MAD-based). Optional eval-suite non-regression acts as backpressure.
 
 ## 4. External API (v0)
 
