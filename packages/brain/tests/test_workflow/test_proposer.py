@@ -53,7 +53,7 @@ def test_proposer():
     dummy_rationale = "Try a smaller learning rate."
     model = TestModel(
         custom_output_args={
-            "content": dummy_output,
+            "files": {"train.py": dummy_output},
             "title": dummy_title,
             "rationale": dummy_rationale,
         }
@@ -71,7 +71,7 @@ def test_proposer():
         proposer.close()
     # Ensure we're getting a correctly typed output object back
     assert proposal == Proposal(
-        content=dummy_output,
+        files={"train.py": dummy_output},
         title=dummy_title,
         rationale=dummy_rationale,
     )
@@ -97,7 +97,7 @@ def test_proposer_rejects_unchanged():
     content = "print('baseline')\n"
     model = TestModel(
         custom_output_args={
-            "content": content,
+            "files": {"train.py": content},
             "title": "No change",
             "rationale": "No change.",
         }
@@ -124,7 +124,7 @@ def test_proposer_rejects_unparseable():
     # structured-output path) gets a retry instead of corrupting train.py.
     model = TestModel(
         custom_output_args={
-            "content": "def train( nope\n",
+            "files": {"train.py": "def train( nope\n"},
             "title": "Broken Python",
             "rationale": "Broken Python.",
         }
@@ -149,7 +149,7 @@ def test_proposer_rejects_long_title():
     """A title over 55 characters is rejected."""
     model = TestModel(
         custom_output_args={
-            "content": "print('new')\n",
+            "files": {"train.py": "print('new')\n"},
             "title": "t" * 60,
             "rationale": "A rationale long enough to pass.",
         }
@@ -200,7 +200,9 @@ def test_run_with_timeout_returns():
     loop = _ProposerLoop()
     try:
         proposal = Proposal(
-            content="print('x')\n", title="a title", rationale="a rationale"
+            files={"train.py": "print('x')\n"},
+            title="a title",
+            rationale="a rationale",
         )
         assert _run_with_timeout(loop, 5.0, lambda: _value(proposal)) == proposal
     finally:

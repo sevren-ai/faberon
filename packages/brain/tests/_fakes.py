@@ -37,7 +37,10 @@ class FakeProposer:
     ) -> Proposal:
         self.proposal_count += 1
         return Proposal(
-            content=current_content + f"# experiment {self.proposal_count}\n",
+            files={
+                plan.target_file: current_content
+                + f"# experiment {self.proposal_count}\n"
+            },
             title=f"test proposal {self.proposal_count}",
             rationale=f"rationale for test proposal {self.proposal_count}",
         )

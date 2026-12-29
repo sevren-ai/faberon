@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..executor import JobInfo, SubmitResult
 from ..schema.constants import MIN_PROSE_LENGTH
@@ -10,11 +10,18 @@ from ..schema.plan import Command, ResearchPlan
 
 
 class Proposal(BaseModel):
-    """Validated replacement content, its summary/title, and its research rationale."""
+    """Validated replacement files, a title, and a research rationale."""
 
-    content: str = Field(min_length=1)
+    files: dict[str, str] = Field(min_length=1)
     title: str = Field(min_length=3, max_length=55)
     rationale: str = Field(min_length=MIN_PROSE_LENGTH)
+
+    @field_validator("files")
+    @classmethod
+    def _files_have_content(cls, files: dict[str, str]) -> dict[str, str]:
+        if any(not content for content in files.values()):
+            raise ValueError("replacement file content must not be empty")
+        return files
 
 
 class ExperimentResult(BaseModel):

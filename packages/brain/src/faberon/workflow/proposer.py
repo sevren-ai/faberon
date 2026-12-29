@@ -29,7 +29,7 @@ class CampaignEventReader(Protocol):
 
 
 class ExperimentProposer(Protocol):
-    """Produces one validated replacement for the target file."""
+    """Produces validated replacements keyed by repository-relative path."""
 
     def propose(
         self,
@@ -94,17 +94,23 @@ class AgentProposer:
             return ctx.deps.events.get_campaign_events(ctx.deps.campaign_id)
 
         @self._agent.output_validator
-        def validate_content(
+        def validate_files(
             ctx: RunContext[ProposalContext], proposal: Proposal
         ) -> Proposal:
-            if proposal.content == ctx.deps.current_content:
+            target_file = ctx.deps.target_file
+            if set(proposal.files) != {target_file}:
+                raise ModelRetry(
+                    f"Return exactly one replacement, keyed by {target_file!r}."
+                )
+            content = proposal.files[target_file]
+            if content == ctx.deps.current_content:
                 raise ModelRetry(
                     "The proposed file content is identical to the current target file."
                 )
             # Python targets get a syntax check
-            if ctx.deps.target_file.lower().endswith(".py"):
+            if target_file.lower().endswith(".py"):
                 try:
-                    ast.parse(proposal.content)
+                    ast.parse(content)
                 except SyntaxError as e:
                     raise ModelRetry(
                         f"The proposed file content is not valid Python: {e}"

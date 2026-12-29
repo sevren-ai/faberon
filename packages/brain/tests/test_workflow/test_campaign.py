@@ -241,7 +241,11 @@ def test_experiment_tags(dbos, repo):
 def test_proposal_title_max_length():
     """A title over 55 characters is rejected at the model boundary."""
     with pytest.raises(ValidationError):
-        Proposal(content="print('x')\n", title="x" * 56, rationale="a rationale")
+        Proposal(
+            files={"train.py": "print('x')\n"},
+            title="x" * 56,
+            rationale="a rationale",
+        )
 
 
 def test_campaign_survives_failed_proposer(dbos, repo, tmp_path):

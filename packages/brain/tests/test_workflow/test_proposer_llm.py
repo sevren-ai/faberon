@@ -69,7 +69,7 @@ def test_proposer_with_llm():
     assert isinstance(proposal, Proposal)
 
     # Ensure this is parseable Python
-    ast.parse(proposal.content)
+    ast.parse(proposal.files["train.py"])
 
     # The model read the file and the history instead of proposing blind.
     tools_used = {

@@ -150,7 +150,8 @@ class CampaignRunner:
                 # From here on, we know the propose step succeeded
                 prop_fails = 0
                 exp_done += 1
-                self.write_target_step(repo, plan.target_file, proposal.content)
+                content = proposal.files[plan.target_file]
+                self.write_target_step(repo, plan.target_file, content)
                 commit_msg = f"exp {exp_done}: {proposal.title}"
                 result = self.commit_step(
                     repo, setup.branch, plan.target_file, commit_msg
