@@ -12,6 +12,7 @@ Requires Python 3.14 and a Postgres database.
 
 ```bash
 uv pip install faberon
+faberon init
 faberon serve
 ```
 
