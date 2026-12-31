@@ -3,9 +3,24 @@
  * but will be automatically generated later through an OpenAPI spec later.
  */
 
+export interface Command {
+  program: string;
+  args: string[];
+}
+
+/** GET /v0/command-allowlist entry: what a plan's command may do with one program. */
+export interface ProgramPolicy {
+  program: string;
+  subcommands: string[];
+  flags: string[];
+  value_flags: string[];
+  needs_script: boolean;
+  inner_command: boolean;
+}
+
 export interface ResearchPlan {
   goal: string;
-  command: string;
+  command: Command;
   target_file: string;
   metric: string;
   baseline: number;
@@ -43,10 +58,25 @@ export interface CampaignInfo {
   stop_reason?: string | null;
 }
 
+/** Command as accepted on writes: `args` may be omitted; the brain defaults it. */
+export interface CommandInput {
+  program: string;
+  args?: string[];
+}
+
+/**
+ * Plan shape accepted on writes: the command may be a bare string, which the
+ * brain splits shell-style, or the structured form. Reads always show the
+ * structured form.
+ */
+export type ResearchPlanInput = Omit<ResearchPlan, "command"> & {
+  command: string | CommandInput;
+};
+
 /** POST /v0/campaigns body. */
 export interface CampaignCreate {
   campaign_id: string;
-  plan: ResearchPlan;
+  plan: ResearchPlanInput;
   repo_path: string;
   branch?: string;
   poll_interval_seconds: number;

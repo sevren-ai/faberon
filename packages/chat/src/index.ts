@@ -119,7 +119,9 @@ export default function faberonChat(pi: ExtensionAPI): void {
     description:
       "Draft a research plan conversationally, review it, then submit it",
     handler: async (_args, ctx) => {
-      pi.sendUserMessage(drafterPrompt(ctx.cwd));
+      // Older or unreachable brain: the drafter gets generic guidance.
+      const policies = await client.getCommandAllowlist().catch(() => null);
+      pi.sendUserMessage(drafterPrompt(ctx.cwd, policies));
     },
   });
 

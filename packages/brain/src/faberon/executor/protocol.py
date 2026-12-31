@@ -1,10 +1,16 @@
 """Job executor contract: submit, poll status, cancel."""
 
-import shlex
+import re
 from enum import StrEnum
 from typing import Protocol
 
 from pydantic import BaseModel, Field, model_validator
+
+_JOB_ID_SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _sanitize_job_id(job_id: str) -> str:
+    return _JOB_ID_SAFE.sub("_", job_id)
 
 
 class JobState(StrEnum):
@@ -24,17 +30,14 @@ _TERMINAL_STATES = frozenset((JobState.COMPLETED, JobState.FAILED, JobState.CANC
 class SubmitRequest(BaseModel):
     """Request to start a job."""
 
-    command: str = Field(min_length=1)
+    argv: list[str] = Field(min_length=1)
     submission_key: str = Field(min_length=1)
     walltime: int = Field(gt=0)  # in minutes
     gpus: int = Field(default=1, ge=1)
     output_path: str = Field(min_length=1)
     cwd: str = Field(min_length=1)
-
-    @property
-    def argv(self) -> list[str]:
-        """The command as an argument vector."""
-        return shlex.split(self.command)
+    sha: str = Field(min_length=1)
+    readonly_mounts: list[str] = Field(default_factory=list)
 
 
 class SubmitResult(BaseModel):
@@ -71,3 +74,6 @@ class Executor(Protocol):
 
     def cancel(self, job_id: str) -> None:
         """Cancel a job if it is still running."""
+
+    def cleanup(self, *, cwd: str, submission_key: str) -> None:
+        """Release per-job resources (the repo snapshot) after a terminal state."""

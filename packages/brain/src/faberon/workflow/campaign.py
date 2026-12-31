@@ -171,6 +171,7 @@ class CampaignRunner:
                     index=exp_done,
                     sha=result.sha,
                     gpus=plan.gpus,
+                    readonly_mounts=plan.readonly_mounts,
                 )
                 outcome = self.runtime.run_experiment(exp)
 

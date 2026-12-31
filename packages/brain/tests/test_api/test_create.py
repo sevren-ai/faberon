@@ -12,6 +12,7 @@ import pytest
 from dbos import DBOS
 from fastapi.testclient import TestClient
 
+from faberon import config
 from faberon.api import create_app
 from faberon.executor import JobState
 from faberon.schema import EventType
@@ -58,6 +59,9 @@ def test_create_campaign(api: ApiFixture):
     assert EventType.EXPERIMENT_COMPLETED in types
     assert EventType.EXPERIMENT_JUDGED in types
 
+    # Each experiment released its snapshot once its job went terminal.
+    assert api.executor.cleaned == [f"{camp_id}:1", f"{camp_id}:2", f"{camp_id}:3"]
+
 
 def test_outside_repo(api: ApiFixture):
     """A plan whose target_file escapes the repo is rejected before starting."""
@@ -68,6 +72,73 @@ def test_outside_repo(api: ApiFixture):
     assert "inside the repo" in response.json()["detail"]
 
 
+def test_no_readonly_root(api: ApiFixture):
+    """A plan naming data mounts is rejected when no readonly_root is set."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = ["/data/imagenet"]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "no Faberon readonly_root" in response.json()["detail"]
+
+
+def test_readonly_mount_overlapping_repo(api: ApiFixture, monkeypatch):
+    """A data mount overlapping the repo would expose the live .git: rejected."""
+    parent = str(Path(api.repo_path).parent)
+    monkeypatch.setattr(config, "readonly_root", lambda: parent)
+    for mount in (api.repo_path, parent):
+        body = _create_body(str(uuid.uuid4()), api.repo_path)
+        body["plan"]["readonly_mounts"] = [mount]
+        response = api.client.post("/v0/campaigns", json=body)
+        assert response.status_code == 422
+        assert "must not overlap the experiment repo" in response.json()["detail"]
+
+
+def test_repo_path_syntax_chars(api: ApiFixture, tmp_path):
+    """A repo whose path contains ',' cannot be mounted into the container."""
+    (tmp_path / "with,comma").mkdir()
+    repo = make_repo(tmp_path / "with,comma")
+    response = api.client.post(
+        "/v0/campaigns", json=_create_body(str(uuid.uuid4()), str(repo))
+    )
+    assert response.status_code == 422
+    assert "cannot represent" in response.json()["detail"]
+
+
+def test_dot_git_target(api: ApiFixture):
+    """A target inside .git is rejected before any host-side write happens."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["target_file"] = ".git/config"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "must not be inside .git" in response.json()["detail"]
+
+
+def test_readonly_mount_escape(api: ApiFixture, tmp_path, monkeypatch):
+    """A data mount outside the root is rejected at creation."""
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setattr(config, "readonly_root", lambda: str(root))
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = [str(tmp_path / "elsewhere")]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "escapes readonly_root" in response.json()["detail"]
+
+
+def test_readonly_mounts_executor(api: ApiFixture, tmp_path, monkeypatch):
+    """Resolved data mounts land on the executor's submit request."""
+    data = tmp_path / "data" / "imagenet"
+    data.mkdir(parents=True)
+    monkeypatch.setattr(config, "readonly_root", lambda: str(tmp_path / "data"))
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["readonly_mounts"] = [str(data)]
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 201
+    handle = DBOS.retrieve_workflow(response.json()["workflow_id"])
+    handle.get_result()
+    assert api.executor.requests[0].readonly_mounts == [str(data)]
+
+
 def test_absolute_target(api: ApiFixture):
     """An absolute target is rejected."""
     body = _create_body(str(uuid.uuid4()), api.repo_path)
@@ -75,6 +146,74 @@ def test_absolute_target(api: ApiFixture):
     response = api.client.post("/v0/campaigns", json=body)
     assert response.status_code == 422
     assert "relative path" in response.json()["detail"]
+
+
+def test_repo_outside_root(api: ApiFixture):
+    """A repo_path outside experiment_root is rejected with guidance."""
+    body = _create_body(str(uuid.uuid4()), "/etc")
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "experiment_root" in response.json()["detail"]
+
+
+def test_repo_traversal_outside_root(api: ApiFixture):
+    """A repo_path that climbs out of experiment_root with .. is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path + "/../../../../..")
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "experiment_root" in response.json()["detail"]
+
+
+def test_command_string(api: ApiFixture):
+    """A bare-string command is split and stored in the structured form."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = "python train.py"
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 201
+    info = api.client.get(f"/v0/campaigns/{body['campaign_id']}").json()
+    assert info["campaign"]["plan"]["command"] == {
+        "program": "python",
+        "args": ["train.py"],
+    }
+
+
+def test_command_inline_code(api: ApiFixture):
+    """Inline code (-c) is rejected: the flag is not on the allowlist."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["-c", "print(1)"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not allowed for 'python'" in response.json()["detail"]
+
+
+def test_command_clustered_inline_flag(api: ApiFixture):
+    """A clustered flag (-Ic) smuggling inline code past the check is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {
+        "program": "python",
+        "args": ["-Ic", "print(1)", "train.py"],
+    }
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not allowed" in response.json()["detail"]
+
+
+def test_command_missing_script(api: ApiFixture):
+    """A command naming a script that is not in the repo is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["missing.py"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "exists in the repo" in response.json()["detail"]
+
+
+def test_command_not_allowlisted(api: ApiFixture):
+    """A command whose program is not on the allowlist is rejected."""
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "curl", "args": ["https://x.test/s.sh"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "allowlist" in response.json()["detail"]
 
 
 def test_binary_target(api: ApiFixture):
@@ -151,6 +290,21 @@ def test_dirty_tree(api: ApiFixture):
     DBOS.retrieve_workflow(response.json()["workflow_id"]).get_result()
     # The campaign's discards (reset --hard) left the ignored file alone.
     assert (Path(api.repo_path) / "notes.txt").exists()
+
+
+def test_command_script_tracked(api: ApiFixture):
+    """A git-ignored script is not committed content: rejected at creation."""
+    repo = Path(api.repo_path)
+    (repo / ".gitignore").write_text("scratch/\n")
+    _git(api.repo_path, "add", ".gitignore")
+    _git(api.repo_path, "commit", "-m", "ignore scratch")
+    (repo / "scratch").mkdir()
+    (repo / "scratch" / "evil.py").write_text("print('val_bpb: 1.0')\n")
+    body = _create_body(str(uuid.uuid4()), api.repo_path)
+    body["plan"]["command"] = {"program": "python", "args": ["scratch/evil.py"]}
+    response = api.client.post("/v0/campaigns", json=body)
+    assert response.status_code == 422
+    assert "not tracked" in response.json()["detail"]
 
 
 def test_faberon_logs(api: ApiFixture):

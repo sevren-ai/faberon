@@ -10,6 +10,9 @@ minute-scale sleeps.
 import json
 import logging
 import os
+import shlex
+import signal
+import subprocess
 import time
 import uuid
 
@@ -33,11 +36,12 @@ def _make_executor(state_dir, **kwargs) -> LocalExecutor:
 
 def _request(command: str, key: str, *, walltime: int = 5) -> SubmitRequest:
     return SubmitRequest(
-        command=command,
+        argv=shlex.split(command),
         submission_key=key,
         walltime=walltime,
         output_path=f"/tmp/faberon-test-{key}.out",
         cwd="/tmp",
+        sha="0" * 40,
     )
 
 
@@ -111,15 +115,32 @@ def test_failure(executor: LocalExecutor):
     assert info.exit_code != 0
 
 
+def test_failure_after_child_is_reaped(executor: LocalExecutor, monkeypatch):
+    """A child reaped before the first status poll retains its failure code."""
+    real_popen = subprocess.Popen
+
+    def spawn_reaped(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        process.wait()
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", spawn_reaped)
+    job_id = executor.submit(_request("false", _key())).job_id
+    info = _wait_terminal(executor, job_id)
+    assert info.state == JobState.FAILED
+    assert info.exit_code == 1
+
+
 def test_log_file_is_owner_only(executor: LocalExecutor, tmp_path):
     """The job log and its parent dir are not world-readable on a shared host."""
     out = tmp_path / "logs" / "job.out"
     request = SubmitRequest(
-        command="echo secret",
+        argv=["echo", "secret"],
         submission_key=_key(),
         walltime=5,
         output_path=str(out),
         cwd=str(tmp_path),
+        sha="0" * 40,
     )
     job_id = executor.submit(request).job_id
     _wait_terminal(executor, job_id)
@@ -147,11 +168,12 @@ def test_output_file(executor: LocalExecutor, tmp_path):
     key = _key()
     out = tmp_path / "repo" / ".faberon" / f"{key}.out"
     request = SubmitRequest(
-        command="echo val_bpb: 1.10",
+        argv=["echo", "val_bpb: 1.10"],
         submission_key=key,
         walltime=5,
         output_path=str(out),
         cwd=str(tmp_path),
+        sha="0" * 40,
     )
     job_id = executor.submit(request).job_id
     assert job_id == key
@@ -166,11 +188,12 @@ def test_runs_in_cwd(executor: LocalExecutor, tmp_path):
     (repo / "train.py").write_text("print('val_bpb: 1.0')\n")
     out = tmp_path / "job.out"
     request = SubmitRequest(
-        command="python3 train.py",
+        argv=["python3", "train.py"],
         submission_key=_key(),
         walltime=5,
         output_path=str(out),
         cwd=str(repo),
+        sha="0" * 40,
     )
     info = _wait_terminal(executor, executor.submit(request).job_id)
     assert info.state == JobState.COMPLETED
@@ -217,6 +240,26 @@ def test_walltime_kills_group(executor: LocalExecutor, tmp_path):
     job_id, child_pid = _submit_orphaning_wrapper(executor, tmp_path)
     _expire_deadline(tmp_path / "state", job_id)
     assert executor.get_status(job_id).state == JobState.FAILED
+    assert _wait_for_death(child_pid)
+
+
+def test_walltime_kill_permission(
+    executor: LocalExecutor, tmp_path, monkeypatch, caplog
+):
+    """A failed cleanup signal after leader exit does not abort finalization."""
+    real_killpg = os.killpg
+
+    def killpg_with_permission_error(pid, sig):
+        if sig == signal.SIGKILL:
+            raise PermissionError(1, "Operation not permitted")
+        real_killpg(pid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg_with_permission_error)
+    job_id, child_pid = _submit_orphaning_wrapper(executor, tmp_path)
+    _expire_deadline(tmp_path / "state", job_id)
+    with caplog.at_level(logging.WARNING, logger="faberon.executor.local"):
+        assert executor.get_status(job_id).state == JobState.FAILED
+    assert "could not signal process group" in caplog.text
     assert _wait_for_death(child_pid)
 
 

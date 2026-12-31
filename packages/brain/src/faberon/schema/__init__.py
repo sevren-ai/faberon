@@ -9,7 +9,7 @@ from .campaign import (
 )
 from .constants import MIN_PROSE_LENGTH
 from .events import Actor, Event, EventType, StopReason
-from .plan import ResearchPlan, resolve_target_in_repo
+from .plan import Command, ResearchPlan, resolve_readonly_mounts, resolve_target_in_repo
 
 __all__ = [
     "MIN_PROSE_LENGTH",
@@ -18,10 +18,12 @@ __all__ = [
     "CampaignInfo",
     "CampaignProgress",
     "CampaignStatus",
+    "Command",
     "Event",
     "EventType",
     "Predecessor",
     "ResearchPlan",
     "StopReason",
+    "resolve_readonly_mounts",
     "resolve_target_in_repo",
 ]

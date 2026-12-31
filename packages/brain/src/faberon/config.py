@@ -3,9 +3,10 @@
 The TOML config file is written by ``faberon init`` and it's the only configuration
 mechanism.
 An ``[env]`` table in the file carries provider credentials. The server exports
-these into its process at startup without overwriting variables that are already set.
+these into its process at startup.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -13,6 +14,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any, Literal, overload
+
+from .schema.plan import ProgramPolicy
 
 _DEFAULT_CONFIG_PATH = Path("~/.config/faberon/config.toml").expanduser()
 
@@ -22,6 +25,113 @@ DEFAULT_PORT = 8000
 DEFAULT_DB_URL = "postgres:///faberon"
 DEFAULT_PROPOSER_TIMEOUT = 600.0
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "faberon")
+DEFAULT_EXP_ROOT = os.path.expanduser("~")
+DEFAULT_CONTAINER_IMAGE = os.path.join(DEFAULT_STATE_DIR, "faberon.sqsh")
+DEFAULT_JOB_PYTHON = "/usr/bin/python3"
+# One entry per program a plan's command may use; the fields mirror
+# schema.plan.ProgramPolicy. Anything not listed here is rejected.
+DEFAULT_COMMAND_ALLOWLIST: list[dict[str, Any]] = [
+    {
+        "program": "python",
+        "flags": ["-I", "-O", "-OO", "-B", "-u", "-s", "-S", "-E", "-q"],
+        "value_flags": ["-X", "-W"],
+    },
+    {
+        "program": "python3",
+        "flags": ["-I", "-O", "-OO", "-B", "-u", "-s", "-S", "-E", "-q"],
+        "value_flags": ["-X", "-W"],
+    },
+    {
+        "program": "uv",
+        "subcommands": ["run"],
+        "flags": [
+            "--no-sync",
+            "--locked",
+            "--frozen",
+            "--isolated",
+            "--no-project",
+            "--active",
+        ],
+        "inner_command": True,
+    },
+    {"program": "bash", "flags": ["-x", "-e", "-u"], "value_flags": ["-o"]},
+    {"program": "sh", "flags": ["-x", "-e", "-u"], "value_flags": ["-o"]},
+    {
+        "program": "make",
+        "flags": ["-s", "-k", "-B", "-n"],
+        "value_flags": ["-j"],
+        "needs_script": False,
+        "allow_ddash": False,
+    },
+    {
+        "program": "cargo",
+        "subcommands": ["build", "run", "test"],
+        "flags": [
+            "--release",
+            "-r",
+            "--offline",
+            "--locked",
+            "--frozen",
+            "--keep-going",
+            "--all-features",
+            "--no-default-features",
+            "--verbose",
+            "-v",
+            "--quiet",
+            "-q",
+        ],
+        "value_flags": [
+            "--bin",
+            "--package",
+            "-p",
+            "--features",
+            "-F",
+            "--profile",
+            "--jobs",
+            "-j",
+        ],
+        "needs_script": False,
+    },
+    {
+        "program": "node",
+        "flags": ["--no-warnings"],
+        "value_flags": ["--max-old-space-size"],
+    },
+    {
+        "program": "Rscript",
+        "flags": [
+            "--vanilla",
+            "--no-save",
+            "--no-restore",
+            "--no-environ",
+            "--quiet",
+            "--slave",
+        ],
+    },
+    {
+        "program": "julia",
+        "flags": ["-q", "--quiet", "-O0", "-O1", "-O2", "-O3"],
+        "value_flags": ["-t", "--threads", "-p", "--procs"],
+    },
+    {"program": "ruby", "flags": ["-w", "-W0", "-W1", "-W2", "-d"]},
+    {"program": "perl", "flags": ["-w", "-T"]},
+]
+
+
+def command_allowlist_hash(table: list[dict[str, Any]]) -> str:
+    """The canonical hash of an allowlist table: the drift stamp's scheme."""
+    return hashlib.sha256(json.dumps(table, sort_keys=True).encode()).hexdigest()[:12]
+
+
+# Hash of the shipped defaults. The config's command_allowlist_stamp records
+# which defaults the table was written from or last reviewed against, so
+# later drift is detectable. Any edit to the list changes it.
+COMMAND_ALLOWLIST_STAMP: str = command_allowlist_hash(DEFAULT_COMMAND_ALLOWLIST)
+
+# Stamps of past shipped default sets. When DEFAULT_COMMAND_ALLOWLIST
+# changes, append its stamp from before the edit so init can recognize a
+# pristine table written by an older Faberon and offer to replace it.
+COMMAND_ALLOWLIST_HISTORY: list[str] = ["87055fc1928c"]
 
 
 class ConfigError(RuntimeError):
@@ -85,6 +195,26 @@ def state_dir() -> str:
     return _get("state_dir", raise_on_none=True)
 
 
+def exp_root() -> str:
+    """The directory campaign repos must live under."""
+    return _get("experiment_root", raise_on_none=True)
+
+
+def command_allowlist() -> list[ProgramPolicy]:
+    """The per-program policy a plan's command must satisfy."""
+    raw = _get("command_allowlist", raise_on_none=True)
+    policies = [ProgramPolicy.model_validate(entry) for entry in raw]
+    seen: set[str] = set()
+    for policy in policies:
+        if policy.program in seen:
+            raise ConfigError(
+                f"duplicate command_allowlist entries for {policy.program!r}: "
+                "merge them into one table per program"
+            )
+        seen.add(policy.program)
+    return policies
+
+
 @overload
 def api_token(raise_on_none: Literal[True]) -> str: ...
 
@@ -96,11 +226,6 @@ def api_token(raise_on_none: bool = False) -> str | None: ...
 def api_token(raise_on_none: bool = False) -> str | None:
     """The bearer token guarding the API; None leaves a local server unguarded."""
     return _get("api_token", raise_on_none=raise_on_none)
-
-
-def executor() -> str | None:
-    """Which executor runs jobs; None means autodetect."""
-    return _get("executor")
 
 
 @overload
@@ -130,6 +255,21 @@ def slurm_gpus(raise_on_none: bool = False) -> int | None:
     return int(value) if value is not None else None
 
 
+def container_image() -> str:
+    """The image file Slurm jobs run in: the configured path, or the default."""
+    return _get("container_image") or DEFAULT_CONTAINER_IMAGE
+
+
+def job_python() -> str:
+    """The interpreter the dependency sync pins, or the default /usr/bin/python3."""
+    return _get("job_python") or DEFAULT_JOB_PYTHON
+
+
+def readonly_root() -> str | None:
+    """Allowlist root for a plan's ``readonly_mounts``, or None to forbid them."""
+    return _get("readonly_root")
+
+
 def max_time() -> int | None:
     """The walltime cap in minutes, or None for no cap."""
     value = _get("max_time")
@@ -144,10 +284,15 @@ def api_url() -> str:
     return f"http://{host()}:{port()}"
 
 
+def env_table() -> dict[str, str]:
+    """The credentials in the config file's ``[env]`` table."""
+    return {key: str(value) for key, value in load().get("env", {}).items()}
+
+
 def apply_env() -> None:
-    """Export the config file's ``[env]`` table, keeping variables already set."""
+    """Export provider credentials from the config file."""
     for key, value in load().get("env", {}).items():
-        os.environ.setdefault(key, str(value))
+        os.environ[key] = str(value)
 
 
 def generate_token() -> str:
@@ -160,13 +305,31 @@ def _toml_value(value: Any) -> str:
         return json.dumps(value)
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value)
     return str(value)
 
 
 def write(path: Path, values: dict[str, Any], env: dict[str, str]) -> None:
     """Write the config file atomically, private to the user (mode 0600)."""
     lines = ["# Written by `faberon init`"]
-    lines += [f"{key} = {_toml_value(value)}" for key, value in values.items()]
+    # List-of-dict values become TOML array-of-tables, which must come
+    # after the bare key/value lines to stay valid TOML.
+    tables: list[tuple[str, list[dict[str, Any]]]] = []
+    for key, value in values.items():
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(v, dict) for v in value)
+        ):
+            tables.append((key, value))
+        else:
+            lines.append(f"{key} = {_toml_value(value)}")
+    for key, entries in tables:
+        for entry in entries:
+            lines.append("")
+            lines.append(f"[[{key}]]")
+            lines += [f"{k} = {_toml_value(v)}" for k, v in entry.items()]
     if env:
         lines += ["", "[env]"] + [
             f"{key} = {json.dumps(value)}" for key, value in env.items()

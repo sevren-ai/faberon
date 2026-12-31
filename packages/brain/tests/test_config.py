@@ -1,7 +1,10 @@
 """Tests for the persistent config file (faberon.config)."""
 
+import ast
 import os
 import stat
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -80,6 +83,8 @@ def test_required_accessors_raise(config_file):
         config.port,
         config.proposer_timeout,
         config.state_dir,
+        config.command_allowlist,
+        config.exp_root,
     ):
         with pytest.raises(config.ConfigError, match="run `faberon init`"):
             accessor()
@@ -88,14 +93,34 @@ def test_required_accessors_raise(config_file):
 def test_optional_accessors_return_none(config_file):
     """Optional settings return None; absence is the value, not a default."""
     assert config.api_token() is None
-    assert config.executor() is None
     assert config.slurm_account() is None
     assert config.slurm_gpus() is None
+    assert config.readonly_root() is None
     assert config.max_time() is None
 
 
+def test_container_image(config_file):
+    """The configured path wins; unset, the default location applies."""
+    assert config.container_image() == config.DEFAULT_CONTAINER_IMAGE
+    config_file.write_text('container_image = "/images/faberon.sqsh"\n')
+    assert config.container_image() == "/images/faberon.sqsh"
+
+
+def test_env_table(config_file):
+    """The [env] table reads back as string values."""
+    config_file.write_text('[env]\nKEY = "value"\n')
+    assert config.env_table() == {"KEY": "value"}
+
+
+def test_job_python(config_file):
+    """The configured interpreter wins; unset, /usr/bin/python3 applies."""
+    assert config.job_python() == "/usr/bin/python3"
+    config_file.write_text('job_python = "/usr/local/bin/python3.13"\n')
+    assert config.job_python() == "/usr/local/bin/python3.13"
+
+
 def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
-    """The [env] table fills in unset variables and leaves set ones alone."""
+    """The [env] table fills unset variables and overrides inherited ones."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "already-set")
     config_file.write_text(
@@ -103,7 +128,7 @@ def test_apply_env(config_file, monkeypatch: pytest.MonkeyPatch):
     )
     config.apply_env()
     assert os.environ["OPENROUTER_API_KEY"] == "sk-or"
-    assert os.environ["OPENAI_API_KEY"] == "already-set"
+    assert os.environ["OPENAI_API_KEY"] == "from-file"
 
 
 def test_write_roundtrip_and_permissions(config_file):
@@ -133,3 +158,54 @@ def test_write_creates_private_parent(tmp_path):
     config.write(path, {"api_token": "tok"}, {})
     mode = stat.S_IMODE(path.parent.stat().st_mode)
     assert mode == 0o700
+
+
+def _previous_default_allowlist() -> list[dict]:
+    """The DEFAULT_COMMAND_ALLOWLIST literal from config.py at the base ref."""
+    root = Path(config.__file__).parents[4]  # the repo root
+    # In CI, compare against the PR's base branch; locally, against HEAD.
+    base = os.environ.get("GITHUB_BASE_REF")
+    ref = f"origin/{base}" if base else "HEAD"
+    path = "packages/brain/src/faberon/config.py"
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"{ref}:{path}"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        pytest.skip(f"no git history for config.py at {ref}")
+    for node in ast.parse(result.stdout).body:
+        name = getattr(getattr(node, "target", None), "id", "")
+        if (
+            isinstance(node, ast.AnnAssign)
+            and node.value is not None
+            and name == "DEFAULT_COMMAND_ALLOWLIST"
+        ):
+            return ast.literal_eval(node.value)
+    pytest.skip(f"no DEFAULT_COMMAND_ALLOWLIST at {ref}")
+
+
+def test_command_allowlist_duplicate(config_file):
+    """Duplicate program entries fail loudly instead of first-wins-silently."""
+    config_file.write_text(
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-I"]\n'
+        '[[command_allowlist]]\nprogram = "python"\nflags = ["-O"]\n'
+    )
+    with pytest.raises(config.ConfigError, match="duplicate command_allowlist"):
+        config.command_allowlist()
+
+
+def test_allowlist_history_covers_previous_defaults():
+    """Editing DEFAULT_COMMAND_ALLOWLIST requires recording the old stamp.
+
+    Compares the working tree against the PR's base branch in CI (else HEAD):
+    catches a forgotten COMMAND_ALLOWLIST_HISTORY entry.
+    """
+    previous = _previous_default_allowlist()
+    if previous == config.DEFAULT_COMMAND_ALLOWLIST:
+        return
+    stamp = config.command_allowlist_hash(previous)
+    assert stamp in config.COMMAND_ALLOWLIST_HISTORY, (
+        "DEFAULT_COMMAND_ALLOWLIST changed but the previous defaults' stamp "
+        "is missing from COMMAND_ALLOWLIST_HISTORY (see CONTRIBUTING.md)"
+    )

@@ -43,7 +43,7 @@ The two packages version independently; the design makes them independently repl
 - **Faberon Chat** (`packages/chat/`): tag `chat-vX.Y.Z`, first release `chat-v0.1.0`. Prefixed so chat tags never collide with brain tags.
 
 Steps to cut a release:
-- Bump the versions on a feature branch (`packages/brain/pyproject.toml`,  `packages/brain/src/faberon/__init__.py`, `packages/brain/uv.lock`, `packages/chat/package.json`)
+- Bump the versions on a feature branch (`packages/brain/pyproject.toml`,  `packages/brain/src/faberon/__init__.py`, `packages/brain/uv.lock`, `packages/chat/package.json`, `packages/chat/package-lock.json` with `npm install --package-lock-only`)
 - Update the reference to the runbook in the readme to a new one (if any)
 - Archive the design doc (if any)
 - Merge the feature branch into `main`
@@ -110,7 +110,7 @@ They are included in the local tests, but skip themselves when Postgres is unrea
 bash scripts/test/cluster.sh
 ```
 
-Run this on a Slurm login node before every PR. It runs what CI cannot: the Slurm job-submission tests, the LLM tests, and the CLI tests that need `sbatch` on `PATH` (the `sbatch` marker; they submit nothing). The script requires `slurm_account` and `model` in the Faberon config file, plus the provider key in its `[env]` table. When the node has the no-sudo Postgres install, the script starts it first (idempotent), so the postgres-marked tests run instead of skipping.
+Run this on a Slurm login node before merging any PR. It runs what CI cannot: the Slurm job-submission tests, the LLM tests, and the CLI tests that need `sbatch` on `PATH` (the `sbatch` marker; they submit nothing). The script requires `slurm_account` and `model` in the Faberon config file, plus the provider key in its `[env]` table. When the node has the no-sudo Postgres install, the script starts it first (idempotent), so the postgres-marked tests run instead of skipping.
 
 To iterate on one area, run pytest directly:
 
@@ -185,6 +185,16 @@ Every schema change ships its migration in the same PR:
 - Migrations keep the data. Use `ALTER`, never drop and recreate. Adding a `NOT NULL` column to a populated table needs a default or a backfill in the same step.
 - Add a migration test in `tests/test_ledger/`: stamp the old version, migrate, and assert the new code works against the result with its data intact.
 - Call the schema change out in the release's design doc.
+
+## Command allowlist changes
+
+The default allowlist for a plan's `command` lives in `packages/brain/src/faberon/config.py` as `DEFAULT_COMMAND_ALLOWLIST`. `faberon init` copies it into the operator's config file; after that the file owns the table. Changing the defaults directly affects only fresh configs, plus what init offers existing configs on drift; `faberon serve` refuses to start on drift until `faberon init` has reviewed the table.
+
+Every change to the defaults ships its companions in the same PR:
+
+- Append the stamp of the previous `DEFAULT_COMMAND_ALLOWLIST` to `COMMAND_ALLOWLIST_HISTORY`: print `COMMAND_ALLOWLIST_STAMP` before saving your edit (`uv run python -c "from faberon.config import COMMAND_ALLOWLIST_STAMP; print(COMMAND_ALLOWLIST_STAMP)"` from `packages/brain/`). Init matches pristine tables against the history to offer a replacement of the defaults.
+- Widening (a new program or flag) grants new capability to existing deployments as well as new ones: call it out in the release notes.
+- Changing the policy semantics (`ProgramPolicy` fields, the checking rules in `schema/plan.py`) also means updating `docs/command-allowlist.md` and the key reference in `docs/configure-faberon.md`.
 
 ## GitHub Actions
 

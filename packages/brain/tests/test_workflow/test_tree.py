@@ -47,6 +47,18 @@ def test_commit_file_errors(tmp_path: Path) -> None:
         tree.commit_file(repo, "missing.py", "super interesting missing file")
 
 
+def test_is_tracked_file(tmp_path: Path) -> None:
+    """Tracked files are committed content; untracked and ignored ones are not."""
+    repo = make_repo(tmp_path, _BASELINE_EXPERIMENT)
+    assert tree.is_tracked_file(repo, "train.py")
+
+    (repo / "notes.txt").write_text("scratch\n")
+    assert not tree.is_tracked_file(repo, "notes.txt")
+
+    (repo / ".gitignore").write_text("notes.txt\n")
+    assert not tree.is_tracked_file(repo, "notes.txt")
+
+
 def test_discard(tmp_path: Path) -> None:
     """reset_hard moves HEAD back and restores the baseline content."""
     repo = make_repo(tmp_path, _BASELINE_EXPERIMENT)

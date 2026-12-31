@@ -17,13 +17,21 @@ fail() {
   exit 1
 }
 
-command -v node >/dev/null 2>&1 || fail "node is not on PATH. Install Node.js >= 22.19."
-command -v npm >/dev/null 2>&1 || fail "npm is not on PATH. Install Node.js >= 22.19."
+command -v node >/dev/null 2>&1 || fail "node is not on PATH. Install Node.js 22.24.0+, 24.24.0+, or 26.15.1+."
+command -v npm >/dev/null 2>&1 || fail "npm is not on PATH. Install Node.js 22.24.0+, 24.24.0+, or 26.15.1+."
 
-node_major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
-if [ "$node_major" -lt 22 ]; then
-  fail "node $(node --version) is too old; Faberon Chat requires Node.js >= 22.19."
-fi
+# Matches the engines range in packages/chat/package.json
+node -e '
+const v = process.versions.node;
+const [maj, min, pat] = v.split(/[.-]/).map(Number);
+const ok =
+  !v.includes("-") &&
+  ((maj === 22 && min >= 24) ||
+    (maj === 24 && min >= 24) ||
+    (maj === 26 && (min > 15 || (min === 15 && pat >= 1))) ||
+    maj > 26);
+process.exit(ok ? 0 : 1);
+' || fail "node $(node --version) is not supported; Faberon Chat requires Node.js 22.24.0+, 24.24.0+, or 26.15.1+."
 
 # This script never installs anything. Dependencies must be set up first.
 [ -x "$pi_bin" ] || fail "chat dependencies missing. Set up first: npm --prefix packages/chat ci --legacy-peer-deps"

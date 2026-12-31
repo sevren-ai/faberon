@@ -31,7 +31,7 @@ def _completed(campaign_id: UUID, elapsed_seconds: float, gpus: int) -> Event:
         "job_id": "j",
         "index": 1,
         "sha": "0" * 40,
-        "command": "echo hello",
+        "command": ["python3", "train.py"],
         "state": "completed",
         "exit_code": 0,
         "elapsed_seconds": elapsed_seconds,

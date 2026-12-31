@@ -74,6 +74,20 @@ def get_untracked_files(repo: Path) -> list[str]:
     return out.splitlines()
 
 
+def is_tracked_file(repo: Path, path: str) -> bool:
+    """Return whether path is a tracked file (committed content)."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "--error-unmatch", "--", path],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return True
+    if result.returncode == 1:
+        return False
+    raise RuntimeError(f"git ls-files failed: {result.stderr.strip()}")
+
+
 def branch_exists(repo: Path, name: str) -> bool:
     """Return whether the repo has a local branch with that name."""
     result = subprocess.run(

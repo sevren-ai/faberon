@@ -41,7 +41,7 @@ Follow [the install guide](docs/install.md). It has two tracks: a workstation yo
 
 > ⚠️ Faberon executes unsandboxed LLM-generated code, with your user's (or the Slurm job's) permissions, and it rewrites the target repo as it experiments. Only point it at repos and clusters where that is acceptable.
 
-The install guide ends with `faberon init`, which writes your settings (API token, database, model, executor) to `~/.config/faberon/config.toml`. With that in place, start the API inside `tmux` or `screen` so it survives your SSH session:
+The install guide ends with `faberon init`, which writes your settings (API token, database, model, executor, experiment root) to `~/.config/faberon/config.toml`. With that in place, start the API inside `tmux` or `screen` so it survives your SSH session:
 
 ```bash
 faberon serve
@@ -69,7 +69,7 @@ faberon chat
 
 The slash commands and tools are listed in [docs/chat.md](docs/chat.md). The chat interface and CLI speak to the same API, use whichever is most convenient to you.
 
-> See this [runbook](https://github.com/sevren-ai/faberon/discussions/95) for using v0.3.1 with a Slurm cluster.
+> See this [runbook](https://github.com/sevren-ai/faberon/discussions/136) for using v0.3.2 with the drafter in Faberon Chat.
 
 ## Future work
 
